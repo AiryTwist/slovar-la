@@ -1,0 +1,210 @@
+/* «Словарь ЛА»: группы и ссылки на Moodle, вход студента через Moodle, учёт времени и отчёт.
+   Пароль: уходит с телефона сразу в Moodle (login/token.php), у нас не хранится ни он, ни ключ Moodle — только имя и номер студенческого на самом телефоне.
+   Учёт: телефон шифрует сводку захода открытым ключом (ECDH P-256 + AES-GCM); закрытый ключ лежит в базе под спецкодом. База — scripts/slovar2.sql.
+   Учёт идёт, только если учитель включил его для группы, а студент вошёл и согласился. */
+(function(){
+const tx = (r, z) => Z() ? z : r, MD = "https://moodle.herzen.spb.ru/", te = new TextEncoder(), td = new TextDecoder();
+const b64 = u => { let s = ""; new Uint8Array(u).forEach(x => s += String.fromCharCode(x)); return btoa(s); }, un = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const hex = n => [...crypto.getRandomValues(new Uint8Array(n))].map(x => x.toString(16).padStart(2, "0")).join("");
+const call = async (f, a) => { try{ return await rpc(f, a); }catch(e){ return {err:"net"}; } };
+const ERR = {net:["Нет связи. Проверьте интернет и попробуйте ещё раз","没有网络，请检查后再试"], code:["Код для правок больше не подходит. Войдите заново"], wait:["Слишком много неверных попыток. Подождите 15 минут"], bad:["Не получилось сохранить: проверьте название и ссылку"], dup:["Такая группа уже есть"], full:["Слишком много групп"], have:["Спецкод уже создан. Введите его"]};
+const err = k => { const e = ERR[k]; return e ? tx(e[0], e[1] || e[0]) : k; }, say = (k, id) => { const m = $(id || "sg_m"); if(m) m.textContent = k ? err(k) : ""; };
+const yr = (d = new Date()) => d.getFullYear() - (d.getMonth() < 7 ? 1 : 0), yl = y => `${y}/${String(y+1).slice(2)}`;   // учебный год: с августа
+const code = () => (LS.get("slMe") || {}).code, byId = id => R.rows.find(g => g.id===id);
+let R = LS.get("grps", null) || {pub:null, rows:[]}, U = LS.get("user", null), TMP = null, busy = false;   // U — {id, name, login}; TMP — ключ Moodle учителя, только до закрытия страницы
+const mine = () => LS.get("my", []).map(byId).filter(Boolean);
+async function pull(){ const r = await call("sl_grps", {}); if(r && r.rows){ R = r; LS.set("grps", R); redraw(); } }
+const redraw = () => { const a = document.querySelector("#sg_top"); if(a) a.innerHTML = top(); if($("sg_live")) refreshSheet(); };
+
+/* ---------- Moodle ---------- */
+async function mdLogin(login, pw){   // → ключ; пароль дальше этой функции не идёт
+  let r; try{ r = await (await fetch(MD + "login/token.php", {method:"POST", credentials:"omit", referrerPolicy:"no-referrer", body:new URLSearchParams({username:login, password:pw, service:"moodle_mobile_app"})})).json(); }catch(e){ throw "net"; }
+  if(r.token) return r.token; throw r.errorcode==="invalidlogin" ? tx("Логин или пароль не подошли", "学号或密码不正确") : tx("Moodle не пустил: зайдите сначала на сам сайт Moodle и проверьте, нет ли там сообщений", "Moodle 拒绝登录：请先在 Moodle 网站登录，看看有没有提示");
+}
+async function md(token, fn, a){ let r; try{ r = await (await fetch(MD + "webservice/rest/server.php", {method:"POST", credentials:"omit", referrerPolicy:"no-referrer", body:new URLSearchParams({wstoken:token, wsfunction:fn, moodlewsrestformat:"json", ...a})})).json(); }catch(e){ throw "net"; } if(r && r.errorcode) throw tx("Moodle не ответил как надо. Попробуйте позже", "Moodle 没有正确响应，请稍后再试"); return r; }
+const mdForm = (b, t) => `<div class="form"><label>${t ? "Логин от Moodle" : tx("Номер студенческого","学生证号")}<input id="sg_l" autocomplete="username" autocapitalize="off" spellcheck="false" aria-describedby="sg_lh"><small id="sg_lh" class="muted">${t ? "Тот же, с которым вы заходите в Moodle Герцена." : tx("Цифры со студенческого билета. С ними вы заходите в Moodle Герцена.","学生证上的数字，也就是你登录赫尔岑大学 Moodle 时用的账号。")}</small></label><label>${tx("Пароль от Moodle","Moodle 密码")}<input id="sg_p" type="password" autocomplete="current-password" aria-describedby="sg_ph"><small id="sg_ph" class="muted">${t ? "Ваш обычный пароль от Moodle." : tx("Тот, который вы придумали сами. Новый придумывать не нужно.","你自己设置的 Moodle 密码，不需要新密码。")}</small></label></div>${b}<p id="sg_m" role="status" class="muted"></p>`;
+
+/* ---------- студент ---------- */
+const courseId = u => (/[?&]id=(\d+)/.exec(u||"")||[])[1];
+const gname = g => `${esc(g.name)}<small>${esc(what(g))}<br>${esc(g.subj)} · ${yl(g.year)}</small>`;
+/* groups.json собирает робот (slovar/robot/groups.py): группы учителя из расписания и все группы вуза с расшифровкой */
+const TEACH0 = "3226", nrm = n => n.replace(/\/\d\d\s*$/, "").toLowerCase().replace(/[^a-zа-яё0-9]/g, "");
+let GJ = null, IX = {}, gjP = null;
+const loadG = () => gjP || (gjP = fetch("groups.json").then(r => r.json()).then(j => { GJ = j; IX = {}; j.all.forEach(a => { IX[j.year + "|" + nrm(a[1])] = [a[5] + " курс", a[4], a[3], a[6]<0 ? "" : j.dir[a[6]], j.fac[a[2]]]; }); Object.values(j.t).forEach(t => t.forEach(x => { IX[x[0] + "|" + nrm(x[1])] = x[3].split("|"); })); redraw(); }).catch(() => { gjP = null; }));
+const FORM = {"очная":["очно","全日制"], "заочная":["заочно","函授"], "очно-заочная":["очно-заочно","半脱产"]}, LVL = {"бакалавриат":"本科", "магистратура":"硕士", "аспирантура":"博士", "специалитет":"专家"};
+function what(g){   // «1 курс, бакалавриат, очно. Педагогическое образование: физическая культура»; группы нет в списке — читаем само название
+  let d = IX[g.year + "|" + nrm(g.name)]; if(!d){ const m = /^\s*(\d)\s*(оз|о|з)\s*([бмса])/i.exec(g.name); if(!m) return ""; d = [m[1] + " курс", {б:"бакалавриат", м:"магистратура", с:"специалитет", а:"аспирантура"}[m[3].toLowerCase()], {о:"очная", з:"заочная", оз:"очно-заочная"}[m[2].toLowerCase()], ""]; }
+  const f = FORM[d[2]] || [d[2], d[2]]; return Z() ? [parseInt(d[0]) + "年级", LVL[d[1]] || d[1], f[1]].filter(Boolean).join(" · ") : [d[0], d[1], f[0]].filter(Boolean).join(", ") + (d[3] ? ". " + d[3] : ""); }
+const mdRow = g => g.moodle ? `<a class="row tw:no-underline tw:text-[var(--ink)]" href="${esc(g.moodle)}" target="_blank" rel="noopener">${icon("globe")}<span><b>Moodle</b>${gname(g)}</span>${icon("chev","sm muted")}</a>` : `<div class="row">${icon("groups")}<span><b>${gname(g)}</b></span></div>`;
+function top(){   // блок на главной словаря
+  const m = mine().sort((a, b) => b.year-a.year), y = Math.max(...m.map(g => g.year), 0), now = m.filter(g => g.year===y), old = m.filter(g => g.year<y), has = R.rows.some(g => !g.hid);
+  let h = now.length ? `<div class="list tw:mb-3">${now.map(mdRow).join("")}</div>` : "";
+  if(!U && m.some(g => g.track) && R.pub) h = `<button class="btn wide tw:mb-3" data-sg="login">${tx("Войти через Moodle","用 Moodle 账号登录")}</button>` + h;
+  if(old.length) h += `<details class="gext"><summary>${icon("chev","sm")}<span>${tx("Прошлые годы","往年课程")}</span></summary><div class="list">${old.map(mdRow).join("")}</div></details>`;
+  if(has) h += `<button class="btn small ghost tw:mb-3" data-sg="pick">${m.length ? tx("Мои группы","我的班级") : tx("Выбрать группу","选择班级")}</button>`;
+  return h;
+}
+function bottom(){ const row = (k, ic, a, b) => `<button class="gzmtog" data-sg="${k}"><b>${icon(ic,"sm")}</b><span>${a}<small>${b}</small></span>${icon("chev","sm muted")}</button>`;
+  return (code() ? row("groups", "groups", "Группы и ссылки", "Группы из расписания, Moodle, ссылка для студентов") + row("report", "stats", "Отчёт", "Кто и сколько занимался. Открывается спецкодом") : "")
+    + (U ? row("me", "user", esc(U.name), tx("Вход выполнен","已登录")) : ""); }
+function openPick(){ loadG(); pushSheet(() => { const my = LS.get("my", []), L = R.rows.filter(g => !g.hid || my.includes(g.id)), ys = [...new Set(L.map(g => g.year))].sort((a, b) => b-a);
+  openSheet(`<h2>${tx("Выберите свою группу","选择你的班级")}</h2><p class="muted">${tx("Название группы написано в расписании. Под ним мы поясняем, что оно значит.","班级名称见课程表，下面有说明。")}</p>${ys.map(y => `<h3>${yl(y)}</h3><div class="list">${L.filter(g => g.year===y).map(g => `<label class="row"><input type="checkbox" data-sgmy="${g.id}" ${my.includes(g.id) ? "checked" : ""}><span><b>${gname(g)}</b></span></label>`).join("")}</div>`).join("")}`); }); }
+document.addEventListener("change", e => { const id = e.target.dataset && e.target.dataset.sgmy; if(!id) return; const s = new Set(LS.get("my", [])); e.target.checked ? s.add(id) : s.delete(id); LS.set("my", [...s]); redraw(); });
+function openLogin(){ pushSheet(() => openSheet(`<h2>${tx("Вход через Moodle","用 Moodle 账号登录")}</h2>
+  <p>${tx("Пароль уходит сразу в Moodle. Словарь его не сохраняет.","密码直接发送到 Moodle，词典不会保存。")}</p>
+  <div class="tw:my-3 tw:rounded-2xl tw:bg-[var(--card2)] tw:p-3 tw:text-base tw:leading-6">${tx("После входа преподаватель увидит ваше имя, когда вы открывали словарь, какие статьи смотрели и сколько минут, что слушали и что искали. Записи хранятся зашифрованными около года. Войти можно по желанию: без входа словарь работает так же, и учёта нет.","登录后，老师可以看到你的姓名、打开词典的时间、看了哪些词条、看了多少分钟、听了什么、搜索了什么。记录加密保存约一年。登录是自愿的：不登录也能使用词典，而且不会记录。")}</div>
+  <label class="tw:flex tw:min-h-11 tw:items-center tw:gap-2 tw:text-base"><input type="checkbox" id="sg_ok"><span>${tx("Я согласен на учёт","我同意记录")}</span></label>
+  ${mdForm(`<div class="btnrow"><button class="btn" data-sg="dologin">${tx("Войти","登录")}</button><button class="btn ghost" data-act="close">${tx("Без входа","不登录")}</button></div>`)}`)); }
+async function doLogin(b){
+  if(!$("sg_ok").checked) return say(tx("Отметьте согласие или закройте окно: словарь работает и без входа","请勾选同意；不登录也可以使用词典")); const l = $("sg_l").value.trim(), p = $("sg_p").value; if(!l || !p) return say(tx("Введите логин и пароль","请输入账号和密码"));
+  b.disabled = true; say(tx("Проверяем…","正在验证…"));
+  try{ const t = await mdLogin(l, p); $("sg_p").value = ""; const i = await md(t, "core_webservice_get_site_info", {}), cs = await md(t, "core_enrol_get_users_courses", {userid:i.userid}).catch(() => []);
+    U = {id:i.userid, name:i.fullname, login:i.username, at:Date.now()}; LS.set("user", U);
+    const ids = new Set(cs.map(c => String(c.id))), my = new Set(LS.get("my", [])); R.rows.forEach(g => { if(!g.hid && g.moodle && ids.has(courseId(g.moodle))) my.add(g.id); }); LS.set("my", [...my]);   // группы — по курсам, на которые студент записан
+    closeSheet(() => { toast(tx("Вы вошли","登录成功")); render(); });
+  }catch(e){ say(e); } b.disabled = false; }
+function openMe(){ pushSheet(() => openSheet(`<h2>${esc(U.name)}</h2><p class="muted">${esc(U.login)}</p><p>${tx("После выхода учёт на этом телефоне прекратится.","退出后，本手机不再记录。")}</p><div class="btnrow"><button class="btn ghost" data-sg="logout">${tx("Выйти","退出")}</button></div>`)); }
+
+/* ---------- учёт времени ---------- */
+let S = null, last = Date.now(), dirty = false, sent = 0, qT = 0; const PUBK = {};
+const tracked = () => { if(!U || !R.pub) return null; const g = mine().filter(x => x.track).sort((a, b) => b.year-a.year)[0]; return g || null; };
+["pointerdown","keydown","scroll","touchmove"].forEach(k => addEventListener(k, () => { last = Date.now(); }, {passive:true, capture:true}));
+const ses = () => { const g = tracked(); if(!g) return S = null; const now = Date.now();
+  if(!S || S.g!==g.id || S.uid!==U.id || now - S.e > 30*60e3 || new Date(now).getDate()!==new Date(S.s).getDate()){ if(S && dirty) push(S); S = {v:1, k:hex(16), g:g.id, uid:U.id, name:U.name, login:U.login, s:now, e:now, t:0, a:{}, q:[]}; } return S; };
+let cur0 = null;
+setInterval(() => { if(document.visibilityState!=="visible") return; const x = document.querySelector("#modal.open .gitem"), id = x && x.dataset.gid || null;
+  if(Date.now() - last > 90e3 && !(document.querySelector("canvas[data-gan]") && Date.now() - last < 180e3)) return;   // полторы минуты не трогали экран — не считаем
+  const s = ses(); if(!s){ cur0 = id; return; } s.t++; s.e = Date.now(); dirty = true; if(id){ const a = s.a[id] || (s.a[id] = [0, 0, 0]); a[0]++; if(id!==cur0) a[1]++; } cur0 = id; if(s.e - sent > 60e3) flush(); }, 1000);
+document.addEventListener("click", e => { const b = e.target.closest && e.target.closest("#sheet .gitem [data-gsay]"); const s = b && ses(); if(!s) return; const id = b.closest(".gitem").dataset.gid; (s.a[id] || (s.a[id] = [0, 0, 0]))[2]++; dirty = true; }, true);
+document.addEventListener("input", e => { if(e.target.id!=="gsearch") return; clearTimeout(qT); const v = e.target.value.trim().slice(0, 40); qT = setTimeout(() => { if(v.length>1 && ses()){ const q = S.q; if(q.length && v.startsWith(q[q.length-1])) q[q.length-1] = v; else if(q.length<40) q.push(v); dirty = true; } }, 1500); });
+document.addEventListener("visibilitychange", () => { if(document.visibilityState==="hidden") flush(); else pull(); }); addEventListener("pagehide", () => flush()); addEventListener("online", () => drain());
+async function kdf(priv, pub){ return crypto.subtle.deriveKey({name:"HKDF", hash:"SHA-256", salt:new Uint8Array(32), info:te.encode("slovar-la-log")}, await crypto.subtle.importKey("raw", await crypto.subtle.deriveBits({name:"ECDH", public:pub}, priv, 256), "HKDF", false, ["deriveKey"]), {name:"AES-GCM", length:256}, false, ["encrypt","decrypt"]); }
+const EC = {name:"ECDH", namedCurve:"P-256"};
+async function sealTo(pub, o){ const P = PUBK[pub] || (PUBK[pub] = await crypto.subtle.importKey("raw", un(pub), EC, false, [])), e = await crypto.subtle.generateKey(EC, false, ["deriveBits"]), iv = crypto.getRandomValues(new Uint8Array(12));
+  return b64(await crypto.subtle.exportKey("raw", e.publicKey)) + "." + b64(iv) + "." + b64(await crypto.subtle.encrypt({name:"AES-GCM", iv}, await kdf(e.privateKey, P), te.encode(JSON.stringify(o)))); }
+async function openFrom(priv, s){ const [e, iv, c] = s.split("."); return JSON.parse(td.decode(await crypto.subtle.decrypt({name:"AES-GCM", iv:un(iv)}, await kdf(priv, await crypto.subtle.importKey("raw", un(e), EC, false, [])), un(c)))); }
+function flush(){ if(S && dirty && S.t >= 5){ dirty = false; sent = Date.now(); push(S); } }
+async function push(s){ const id = s.k, o = {...s}; delete o.k; try{ const q = LS.get("queue", {}); q[id] = await sealTo(R.pub, o); const k = Object.keys(q); k.slice(0, -40).forEach(x => delete q[x]); LS.set("queue", q); }catch(e){ return; } drain(); }   // сначала в память телефона, потом в базу: без сети ничего не теряется
+let dr = false; async function drain(){ if(dr) return; dr = true; try{ const q = LS.get("queue", {}); for(const id in q){ const r = await call("sl_log_put", {p_id:id, p_blob:q[id]}); if(r.err==="net") break; const n = LS.get("queue", {}); if(n[id]===q[id]) delete n[id]; LS.set("queue", n); } }finally{ dr = false; } }
+
+/* ---------- учитель: группы ---------- */
+let TI = null, FOUND = null, FT = null, TQ = "";   // FOUND — предметы и группы выбранного преподавателя
+function parse(html){ const doc = new DOMParser().parseFromString(html, "text/html"), out = {}; let y = null; const sp = s => s.replace(/\s+/g, " ").trim();
+  for(const row of doc.querySelectorAll("table.datasheet tr")){ const th = row.querySelector("th"), d = th && /(\d{1,2})\.(\d{1,2})\.(\d{4})/.exec(th.textContent); if(d){ y = yr(new Date(+d[3], d[2]-1, +d[1])); continue; }
+    const c = row.querySelectorAll("td"); if(c.length<4 || y===null) continue; const s = c[2].cloneNode(true); s.querySelectorAll("strong,em").forEach(x => x.remove()); s.querySelectorAll("br").forEach(x => x.replaceWith(" ")); const subj = sp(s.textContent).replace(/^Модуль\s+"[^"]*"\.\s*/, ""); if(!subj) continue;
+    const g0 = c[1].cloneNode(true); g0.querySelectorAll("br").forEach(x => x.replaceWith(" "));
+    sp(g0.textContent).replace(/^.*?групп[аы]:?\s*/, "").split(/,\s*(?=\S*\d)/).map(x => x.replace(/\(\s*(?:бак|маг)\s*\)|\*/g, "").replace(/,?\s*подгр\.?\s*\d+/g, "").replace(/^[\s,]+|[\s,]+$/g, "")).filter(x => /\d/.test(x)).forEach(name => { out[y+"|"+subj+"|"+name] = {year:y, subj, name}; }); }
+  return Object.values(out).sort((a, b) => b.year-a.year || a.subj.localeCompare(b.subj, "ru") || a.name.localeCompare(b.name, "ru")); }
+async function sched(tid){ const end = Date.now() + 45e3; for(;;){ const d = await call("tsched_get", {p_id:tid}); if(d && d.html) return parse(d.html); if(!d || !d.wait || Date.now()>end) return null; await new Promise(r => setTimeout(r, 1500)); } }
+const teach = () => LS.get("teach") || {id:TEACH0, name:""};
+async function loadSched(){ const t = teach(); FT = t.id; FOUND = "wait"; redraw(); await loadG(); if(FT!==t.id) return; const own = GJ && GJ.t[t.id];
+  const f = own ? own.map(x => ({year:x[0], name:x[1], subj:x[2]})) : await sched(t.id); if(FT!==t.id) return; FOUND = f || "err"; redraw(); }
+const tname = () => { const t = teach(); return t.name || ((TI || []).find(x => String(x[0])===t.id) || [])[1] || ""; };
+const same = (g, x) => g.year===x.year && g.subj===x.subj && nrm(g.name)===nrm(x.name);
+const stat = g => g.id ? (g.moodle ? "Moodle есть" : "нет ссылки на Moodle") + (g.track ? " · учёт включён" : "") : "ссылок пока нет";
+const grow1 = g => `<button class="row" ${g.id ? `data-sg="one" data-id="${g.id}"` : `data-sg="mk" data-i="${g.i}"`}><span><b>${esc(g.name)}</b><small>${esc(what(g))}<br>${stat(g)}</small></span>${icon("chev","sm muted")}</button>`;
+function bySubj(L){ const la = s => /л[её]гк\S* атлет/i.test(s) ? 0 : 1, S = [...new Set(L.map(g => g.subj))].sort((a, b) => la(a)-la(b) || a.localeCompare(b, "ru"));   // лёгкая атлетика — первой
+  return S.map(s => `<p class="tw:mt-3 tw:mb-1 tw:font-semibold">${esc(s)}</p><div class="list">${L.filter(g => g.subj===s).sort((a, b) => a.name.localeCompare(b.name, "ru")).map(grow1).join("")}</div>`).join(""); }
+function openGroups(){ const t = teach(); if(FT!==t.id || FOUND==="err") loadSched(); pull(); needT();
+  pushSheet(() => { const t = teach(), F1 = Array.isArray(FOUND) ? FOUND.map((x, i) => ({...x, i})) : [], shown = R.rows.filter(g => !g.hid), hid = R.rows.filter(g => g.hid), isMine = g => g.tid===t.id || F1.some(x => same(g, x));
+    const M = [...shown.filter(isMine), ...F1.filter(x => !R.rows.some(g => same(g, x)))], cy = Math.max(yr(), ...M.map(g => g.year)), now = M.filter(g => g.year===cy), rest = shown.filter(g => !isMine(g) && g.year===cy), old = [...M, ...shown.filter(g => !isMine(g))].filter(g => g.year<cy), oy = [...new Set(old.map(g => g.year))].sort((a, b) => b-a);
+    openSheet(`<div id="sg_live"><h2>Группы и ссылки</h2>
+      <p>${esc(tname())} <button class="btn small ghost" data-sg="tchg">Другой преподаватель</button></p>
+      ${FOUND==="wait" ? `<p class="muted" role="status">${SPIN} Загружаем группы…</p>` : FOUND==="err" ? `<p class="muted">Сайт Герцена не ответил.</p><button class="btn small ghost" data-sg="again">Попробовать ещё раз</button>` : ""}
+      ${now.length ? `<h3>Ведёт занятия в ${yl(cy)}</h3><p class="muted">Нажмите на группу: там ссылка для студентов и курс Moodle.</p>${bySubj(now)}` : Array.isArray(FOUND) ? `<p class="muted">В расписании на этот год групп нет.</p>` : ""}
+      ${rest.length ? `<h3>Добавлены вручную</h3>${bySubj(rest)}` : ""}
+      <button class="btn wide ghost tw:mt-5" data-sg="allg">Добавить другую группу</button><p class="muted small">Любая группа университета, в том числе магистратура.</p>
+      <p id="sg_m" role="status" class="muted"></p>
+      ${old.length ? `<details class="gext"><summary>${icon("chev","sm")}<span>Прошлые годы</span></summary>${oy.map(y => `<h3>${yl(y)}</h3>${bySubj(old.filter(g => g.year===y))}`).join("")}</details>` : ""}
+      ${hid.length ? `<details class="gext"><summary>${icon("chev","sm")}<span>Убранные · ${hid.length}</span></summary><div class="list">${hid.map(g => `<button class="row" data-sg="one" data-id="${g.id}"><span><b>${gname(g)}</b></span></button>`).join("")}</div></details>` : ""}</div>`); }); }
+/* все группы вуза: поиск, институт, уровень */
+let AQ = {q:"", fac:"", lvl:""}; const N1 = 40;
+function alist(){ if(!GJ) return `<p class="muted">${SPIN} Загружаем…</p>`; const q = nrm(AQ.q), L = GJ.all.filter(a => (AQ.fac==="" || a[2]===+AQ.fac) && (!AQ.lvl || a[4]===AQ.lvl) && (!q || nrm(a[1]).includes(q) || (a[6]>=0 && nrm(GJ.dir[a[6]]).includes(q))));
+  if(!q && AQ.fac==="" && !AQ.lvl) return `<p class="muted">Начните вводить название или выберите институт.</p>`; if(!L.length) return `<p class="muted">Такой группы нет. Проверьте название или уберите фильтр.</p>`;
+  return `<div class="list">${L.slice(0, N1).map(a => `<button class="row" data-sg="alpick" data-id="${a[0]}"><span><b>${esc(a[1])}</b><small>${esc(what({year:GJ.year, name:a[1]}))}${AQ.fac==="" ? "<br>" + esc(GJ.fac[a[2]]) : ""}</small></span></button>`).join("")}</div>${L.length>N1 ? `<p class="muted">Показаны ${N1} из ${L.length}. Уточните поиск.</p>` : ""}`; }
+const adraw = () => { const e = $("sg_al"); if(e) e.innerHTML = alist(); };
+function openAll(){ loadG().then(() => { if($("sg_al")) refreshSheet(); }); const fk = GJ ? GJ.fac.findIndex(x => /физической культуры/.test(x)) : -1; AQ = {q:"", fac:fk<0 ? "" : String(fk), lvl:""};
+  pushSheet(() => { const opt = (v, n, c) => `<option value="${esc(v)}" ${String(v)===c ? "selected" : ""}>${esc(n)}</option>`;
+    openSheet(`<h2>Все группы университета</h2><div class="form"><label>Название или направление<input id="sg_aq" autocomplete="off" value="${esc(AQ.q)}"></label><label>Институт<select id="sg_af">${opt("", "Все", AQ.fac)}${GJ ? GJ.fac.map((x, i) => opt(i, x[0].toUpperCase() + x.slice(1), AQ.fac)).join("") : ""}</select></label><label>Уровень<select id="sg_av">${opt("", "Любой", AQ.lvl)}${GJ ? [...new Set(GJ.all.map(a => a[4]))].map(x => opt(x, x[0].toUpperCase() + x.slice(1), AQ.lvl)).join("") : ""}</select></label></div><div id="sg_al" class="tw:mt-3">${alist()}</div>`); }); }
+function openAdd(id){ const a = GJ.all.find(x => String(x[0])===id), g = {year:GJ.year, name:a[1]}; pushSheet(() => openSheet(`<h2>${esc(g.name)}</h2><p>${esc(what(g))}</p><p class="muted">${esc(GJ.fac[a[2]])}</p><div class="form"><label>Какой предмет<input id="sg_as" autocomplete="off" maxlength="250" value="Легкая атлетика"></label></div><div class="btnrow"><button class="btn" data-sg="adda" data-id="${esc(id)}">Добавить</button></div><p id="sg_m" role="status" class="muted"></p>`)); }
+async function addAny(b){ const a = GJ.all.find(x => String(x[0])===b.dataset.id), s = $("sg_as").value.trim(); if(!s) return say("Напишите предмет"); b.disabled = true; const r = await putG({year:GJ.year, name:a[1], subj:s, tid:""}); b.disabled = false; if(r.err || !r.id) return say(r.err || "net"); await pull(); closeSheet(() => { openGroups(); setTimeout(() => openOne(r.id), 200); }); }
+async function mkOne(b){ const x = FOUND[+b.dataset.i]; b.disabled = true; const r = await putG({...x, tid:FT}); b.disabled = false; if(r.err || !r.id) return say(r.err || "net"); await pull(); openOne(r.id); }   // группа из расписания попадает в базу, когда её открыли
+let tiP = null; const needT = () => tiP || (tiP = sfetch("gym/teachers.json").then(r => r.json()).then(x => { TI = x || []; const e = $("sg_tl"); if(e) e.innerHTML = tlist(); else if($("sg_live")) refreshSheet(); }).catch(() => { tiP = null; }));
+const tlist = () => { const q = TQ.toLowerCase().replace(/ё/g, "е").trim(); if(q.length<3 || !TI) return ""; const r = TI.filter(x => x[1].toLowerCase().replace(/ё/g, "е").includes(q)).slice(0, 30);
+  return r.length ? `<div class="list">${r.map(x => `<button class="row" data-sg="tset" data-id="${esc(x[0])}"><span><b>${esc(x[1])}</b><small>${esc(x[2] ? "Кафедра " + x[2] : "кафедра не указана")}</small></span></button>`).join("")}</div>` : `<p class="muted">Не нашли. Проверьте фамилию.</p>`; };
+function openTeach(){ TQ = ""; needT();
+  pushSheet(() => { openSheet(`<h2>Преподаватель</h2><div class="form"><label>Фамилия<input id="sg_tq" autocomplete="off" value="${esc(TQ)}"></label></div><div id="sg_tl" class="tw:mt-3">${tlist()}</div><p id="sg_m" class="muted"></p>`); }); }
+document.addEventListener("input", e => { if(e.target.id==="sg_tq"){ TQ = e.target.value; const l = $("sg_tl"); if(l) l.innerHTML = tlist(); } else if(e.target.id==="sg_aq"){ AQ.q = e.target.value; adraw(); } });
+document.addEventListener("change", e => { const k = {sg_af:"fac", sg_av:"lvl"}[e.target.id]; if(k){ AQ[k] = e.target.value; adraw(); } });
+const putG = (g, o={}) => { const x = {...g, ...o}; return call("sl_grp_put", {p_code:code(), p_id:x.id||"", p_name:x.name, p_subj:x.subj, p_tid:x.tid||"", p_year:x.year, p_moodle:x.moodle||"", p_track:!!x.track, p_hid:!!x.hid}); };
+const link = (g, zh) => location.origin + location.pathname + "#g=" + g.id + (LS.get("rc") ? "&k=" + encodeURIComponent(LS.get("rc")) : "") + (zh ? "&zh" : "");
+let SUG = {};
+function openOne(id){ pushSheet(() => { const g = byId(id); if(!g) return openSheet(""); const s = SUG[id];
+  openSheet(`<h2>${esc(g.name)}</h2><p>${esc(what(g))}</p><p class="muted">${esc(g.subj)} · ${yl(g.year)}</p>
+    <div class="btnrow tw:flex-wrap"><button class="btn" data-sg="copy" data-id="${id}">Ссылка для группы</button><button class="btn ghost" data-sg="copy" data-zh="1" data-id="${id}">Ссылка на китайском</button></div>
+    <div class="form tw:mt-4"><label>Курс в Moodle<input id="sg_u" inputmode="url" autocomplete="off" value="${esc(g.moodle)}" placeholder="${MD}course/view.php?id=…"><small class="muted">Нажмите «Найти в Moodle» или откройте курс в Moodle и скопируйте адрес страницы.</small></label></div>
+    <div class="btnrow tw:flex-wrap"><button class="btn small ghost" data-sg="find" data-id="${id}">Найти в Moodle</button>${g.moodle ? `<a class="btn small ghost" href="${esc(g.moodle)}" target="_blank" rel="noopener">Открыть</a>` : ""}</div>
+    ${s==="wait" ? `<p class="muted">${SPIN} Ищем…</p>` : s ? (s.length ? `<p class="tw:mt-3">Нажмите на нужный курс:</p><div class="list">${s.map(c => `<button class="row" data-sg="use" data-u="${c.id}"><span><b>${esc(c.name)}</b><small>${esc(c.who)}</small></span></button>`).join("")}</div>` : `<p class="muted">Похожих курсов не нашли. Скопируйте адрес курса из Moodle.</p>`) : ""}
+    <label class="tw:mt-4 tw:flex tw:min-h-11 tw:items-center tw:gap-2 tw:text-base"><input type="checkbox" id="sg_t" ${g.track ? "checked" : ""} ${R.pub ? "" : "disabled"}><span>Вход через Moodle и учёт времени</span></label>
+    <p class="muted small">${R.pub ? "Студент увидит, что записывается, и войдёт, только если согласен. Без входа словарь тоже работает." : "Сначала создайте спецкод: «Отчёт» внизу словаря."}</p>
+    <div class="btnrow tw:flex-wrap"><button class="btn" data-sg="saveg" data-id="${id}">Сохранить</button><button class="btn ghost" data-sg="hide" data-id="${id}">${g.hid ? "Вернуть в список" : "Убрать из списка"}</button></div><p id="sg_m" role="status" class="muted"></p>`); }); }
+const mdUrl = v => { v = v.trim(); if(!v) return ""; const m = /^(?:https?:\/\/)?moodle\.herzen\.spb\.ru\/course\/view\.php\?(?:[^#]*&)?id=(\d{1,8})/.exec(v); return m ? MD + "course/view.php?id=" + m[1] : null; };
+async function saveG(b){ const g = byId(b.dataset.id), u = mdUrl($("sg_u").value); if(u===null) return say("Нужен адрес курса, например " + MD + "course/view.php?id=12345"); b.disabled = true; const r = await putG(g, {moodle:u, track:$("sg_t").checked}); b.disabled = false; if(r.err) return say(r.err); await pull(); sheetBack(); toast("Сохранено"); }
+const W = s => s.toLowerCase().replace(/ё/g, "е").split(/[^a-zа-я0-9]+/).filter(x => x.length>3 && !/^(модуль|основы|теория|методика)$/.test(x));
+async function find(id){ const g = byId(id); if(!TMP){ pushSheet(() => openSheet(`<h2>Вход в Moodle</h2><p>Нужен один раз, чтобы найти ваши курсы. Пароль уходит сразу в Moodle, словарь его не сохраняет.</p>${mdForm(`<div class="btnrow"><button class="btn" data-sg="tlogin" data-id="${id}">Войти и найти</button></div>`, 1)}`)); return; }
+  SUG[id] = "wait"; refreshSheet(); const sur = tname().split(" ")[0], w = W(g.subj), gm = /([А-ЯЁа-яё]+)_?\S*?-(\d)/.exec(g.name);
+  try{ const [own, all] = await Promise.all([md(TMP.t, "core_enrol_get_users_courses", {userid:TMP.id}), md(TMP.t, "core_course_search_courses", {criterianame:"search", criteriavalue:w.slice(0, 3).join(" ") || g.subj, perpage:100})]), m = {};
+    (all.courses||[]).forEach(c => { m[c.id] = {id:c.id, name:c.fullname, who:[...new Set((c.contacts||[]).map(x => x.fullname))].join(", "), own:0}; }); own.forEach(c => { m[c.id] = Object.assign(m[c.id] || {id:c.id, name:c.fullname, who:""}, {own:1}); });
+    SUG[id] = Object.values(m).map(c => { const cw = W(c.name).map(x => x.slice(0, 5)), hit = w.filter(x => cw.includes(x.slice(0, 5))).length / (w.length||1); return {...c, s:hit < .5 ? 0 : hit + (sur && (c.name + c.who).includes(sur) ? 1 : 0) + c.own*.5 + (gm && new RegExp(gm[1] + "\\D{0,4}" + gm[2], "i").test(c.name) ? .6 : 0) + c.id/1e6}; }).filter(c => c.s).sort((a, b) => b.s-a.s).slice(0, 8);   // при равных — более новый курс
+  }catch(e){ SUG[id] = null; TMP = null; refreshSheet(); return say(e); } refreshSheet(); }
+async function tLogin(b){ const l = $("sg_l").value.trim(), p = $("sg_p").value; if(!l || !p) return say("Введите логин и пароль"); b.disabled = true; say("Проверяем…"); try{ const t = await mdLogin(l, p), i = await md(t, "core_webservice_get_site_info", {}); TMP = {t, id:i.userid}; sheetBack(); setTimeout(() => find(b.dataset.id), 150); }catch(e){ b.disabled = false; say(e); } }
+
+/* ---------- отчёт ---------- */
+const ALPHA = "abcdefghjkmnpqrstuvwxyz23456789", normS = s => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+const genS = () => { let s = ""; while(s.length<20){ const x = crypto.getRandomValues(new Uint8Array(1))[0]; if(x < 248) s += ALPHA[x % 31]; } return s.match(/.{5}/g).join("-"); };
+const passKey = async (s, salt) => crypto.subtle.deriveKey({name:"PBKDF2", salt, iterations:600000, hash:"SHA-256"}, await crypto.subtle.importKey("raw", te.encode(normS(s)), "PBKDF2", false, ["deriveKey"]), {name:"AES-GCM", length:256}, false, ["encrypt","decrypt"]);
+let PK = null, NEWS = "", LOG = {}, CUR = null, LB = false, LE = "", F = {g:null, d:30, tab:"st"};
+const imPriv = s => crypto.subtle.importKey("pkcs8", un(s), EC, false, ["deriveBits"]);
+async function openReport(){ if(!R.pub) await pull(); if(!PK && LS.get("pk")) PK = await imPriv(LS.get("pk")).catch(() => null);
+  if(PK) return repSheet();
+  if(R.pub) return pushSheet(() => openSheet(`<h2>Отчёт</h2><div class="form"><label>Спецкод<input id="sg_s" autocomplete="off" autocapitalize="off" spellcheck="false"></label></div><div class="btnrow"><button class="btn" data-sg="unlock">Открыть</button></div><p id="sg_m" role="status" class="muted"></p>`));
+  NEWS = genS(); pushSheet(() => openSheet(`<h2>Спецкод для отчёта</h2><p>Только с ним можно прочитать отчёт. Запишите код и передайте второму человеку: восстановить его нельзя.</p><p class="tw:my-4 tw:rounded-2xl tw:bg-[var(--card2)] tw:p-4 tw:text-center tw:font-mono tw:text-xl tw:select-all">${NEWS}</p><button class="btn ghost" data-sg="cpnew">Скопировать</button>
+    <div class="form tw:mt-4"><label>Введите код ещё раз, чтобы проверить запись<input id="sg_s" autocomplete="off" autocapitalize="off" spellcheck="false"></label></div><div class="btnrow"><button class="btn" data-sg="mkkey">Готово</button></div><p id="sg_m" role="status" class="muted"></p>`)); }
+async function mkKey(b){ if(normS($("sg_s").value)!==normS(NEWS)) return say("Код не совпал. Проверьте, как вы его записали"); b.disabled = true; say("Создаём…");
+  const k = await crypto.subtle.generateKey(EC, true, ["deriveBits"]), pub = b64(await crypto.subtle.exportKey("raw", k.publicKey)), p8 = await crypto.subtle.exportKey("pkcs8", k.privateKey), salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const r = await call("sl_keys", {p_code:code(), p_pub:pub, p_priv:[salt, iv, await crypto.subtle.encrypt({name:"AES-GCM", iv}, await passKey(NEWS, salt), p8)].map(b64).join(".")}); b.disabled = false; if(r.err){ if(r.err==="have") pull(); return say(r.err); }
+  NEWS = ""; LS.set("pk", b64(p8)); PK = await imPriv(b64(p8)); await pull(); closeSheet(() => openReport()); }
+async function unlock(b){ const v = $("sg_s").value; if(!v.trim()) return; b.disabled = true; say("Проверяем…"); const r = await call("sl_keys", {p_code:code(), p_pub:null, p_priv:null}); b.disabled = false; if(r.err) return say(r.err);
+  try{ const [s, iv, c] = r.priv.split(".").map(un), p = b64(await crypto.subtle.decrypt({name:"AES-GCM", iv}, await passKey(v, s), c)); PK = await imPriv(p); LS.set("pk", p); closeSheet(() => openReport()); }catch(e){ say("Спецкод не подошёл"); } }
+async function loadLog(){ if(LB) return; LB = true; LE = ""; for(let i = 0; i < 250; i++){ const r = await call("sl_log_get", {p_code:code(), p_up:CUR && CUR.up, p_n:CUR && CUR.n}); if(r.err){ LE = r.err; break; } if(!r.rows.length) break;
+    await Promise.all(r.rows.map(async x => { try{ const o = await openFrom(PK, x.blob); if(o.v===1 && o.a && o.g) LOG[x.id] = o; }catch(e){} })); CUR = r.rows[r.rows.length-1]; if(r.rows.length<300) break; } LB = false; redraw(); }
+const min = s => s<60 ? "меньше минуты" : s<3600 ? Math.round(s/60) + " мин" : Math.floor(s/3600) + " ч " + Math.round(s%3600/60) + " мин", dt = t => new Date(t).toLocaleString("ru-RU", {day:"numeric", month:"long", hour:"2-digit", minute:"2-digit"});
+const pick = () => Object.values(LOG).filter(o => o.g===F.g && (!F.d || o.s > Date.now() - F.d*864e5));
+const sum = L => { const a = {}; L.forEach(o => { for(const id in o.a){ const x = a[id] || (a[id] = [0, 0, 0, new Set()]), y = o.a[id]; x[0] += +y[0]||0; x[1] += +y[1]||0; x[2] += +y[2]||0; x[3].add(o.uid); } }); return a; };
+const nm = id => { const it = GYM.item && GYM.item(id); return it ? it.t.replace(/`/g, "") : id; };
+const chips = (k, o) => `<div class="pick tw:my-3">${o.map(([v, n]) => `<button class="${String(F[k])===String(v) ? "on" : ""}" data-sg="f" data-k="${k}" data-v="${v}">${n}</button>`).join("")}</div>`;
+function repSheet(){ const gs = () => R.rows.filter(g => g.track || Object.values(LOG).some(o => o.g===g.id)); loadLog();
+  pushSheet(() => { const G = gs(); if(!F.g || !G.some(g => g.id===F.g)) F.g = (G[0]||{}).id; const L = pick(), by = {}; L.forEach(o => { const u = by[o.uid] || (by[o.uid] = {name:o.name, t:0, e:0, a:new Set()}); u.t += +o.t||0; u.e = Math.max(u.e, o.e); Object.keys(o.a).forEach(x => u.a.add(x)); });
+    const us = Object.entries(by).sort((a, b) => b[1].t-a[1].t), A = sum(L), T = Object.entries(A).sort((a, b) => b[1][0]-a[1][0]), no = (GYM.items ? GYM.items() : []).filter(i => !i.my && !A[i.id]).length;
+    openSheet(`<div id="sg_live"><h2>Отчёт</h2>${LB ? `<p class="muted">${SPIN} Загружаем…</p>` : LE ? `<p class="muted">${err(LE)}</p>` : ""}${!G.length ? `<p>Учёт пока не включён ни у одной группы. Включить: «Группы и ссылки» → группа.</p>` : `
+      <div class="form"><label>Группа<select id="sg_g">${G.map(g => `<option value="${g.id}" ${g.id===F.g ? "selected" : ""}>${esc(g.name)} · ${esc(g.subj)} · ${yl(g.year)}</option>`).join("")}</select></label></div>
+      ${chips("d", [[7,"Неделя"],[30,"Месяц"],[0,"Всё время"]])}${chips("tab", [["st","Студенты"],["tm","Термины"]])}
+      ${!L.length ? `<p class="muted">За это время никто не занимался.</p>` : F.tab==="st" ? `<div class="list">${us.map(([id, u]) => `<button class="row" data-sg="stu" data-id="${esc(id)}"><span><b>${esc(u.name)}</b><small>${min(u.t)} · статей: ${u.a.size} · последний заход ${dt(u.e)}</small></span>${icon("chev","sm muted")}</button>`).join("")}</div>`
+        : `<p class="muted">Не открывал никто: ${no}</p><div class="list">${T.slice(0, 60).map(([id, x]) => `<button class="row" data-gopen="${esc(id)}"><span><b>${esc(nm(id))}</b><small>студентов: ${x[3].size} · ${min(x[0])}</small></span></button>`).join("")}</div>`}`}
+      <p class="muted small tw:mt-6">Время идёт, только пока словарь на экране и им пользуются. Это не доказывает, что студент читал.</p><button class="btn small ghost" data-sg="lock">Закрыть отчёт на этом телефоне</button></div>`); }); }
+function openStu(uid){ pushSheet(() => { const L = pick().filter(o => String(o.uid)===uid).sort((a, b) => b.s-a.s); if(!L.length) return openSheet(""); const T = Object.entries(sum(L)).sort((a, b) => b[1][0]-a[1][0]), q = [...new Set([].concat(...L.map(o => o.q||[])))];
+  openSheet(`<h2>${esc(L[0].name)}</h2><p class="muted">Студенческий ${esc(L[0].login)}</p><h3>Когда открывали словарь</h3><div class="list">${L.slice(0, 40).map(o => `<div class="row"><span><b>${dt(o.s)}</b><small>${min(o.t)} · статей: ${Object.keys(o.a).length}</small></span></div>`).join("")}</div>
+    <h3>Какие статьи</h3><div class="list">${T.slice(0, 80).map(([id, x]) => `<button class="row" data-gopen="${esc(id)}"><span><b>${esc(nm(id))}</b><small>${min(x[0])} · открытий: ${x[1]}${x[2] ? ` · прослушиваний: ${x[2]}` : ""}</small></span></button>`).join("")}</div>${q.length ? `<h3>Что искали</h3><p>${q.slice(0, 60).map(esc).join(", ")}</p>` : ""}`); }); }
+document.addEventListener("change", e => { if(e.target.id==="sg_g"){ F.g = e.target.value; e.target.id = ""; refreshSheet(); } });
+
+document.addEventListener("click", e => { const b = e.target.closest && e.target.closest("[data-sg]"); if(!b) return; const k = b.dataset.sg, id = b.dataset.id, d = b.dataset;
+  if(k==="pick") openPick(); else if(k==="login") openLogin(); else if(k==="dologin") doLogin(b); else if(k==="me") openMe();
+  else if(k==="logout"){ flush(); LS.del("user"); U = null; S = null; closeSheet(() => render()); }
+  else if(k==="groups") openGroups(); else if(k==="tchg") openTeach(); else if(k==="again") loadSched(); else if(k==="mk") mkOne(b); else if(k==="allg") openAll(); else if(k==="alpick") openAdd(id); else if(k==="adda") addAny(b); else if(k==="one") openOne(id);
+  else if(k==="tset"){ const t = TI.find(x => String(x[0])===id); LS.set("teach", {id, name:t[1]}); sheetBack(); setTimeout(loadSched, 150); }
+  else if(k==="copy"){ copyText(link(byId(id), d.zh), b); } else if(k==="find") find(id); else if(k==="tlogin") tLogin(b); else if(k==="use") $("sg_u").value = MD + "course/view.php?id=" + d.u, say("Проверьте и нажмите «Сохранить»");
+  else if(k==="saveg") saveG(b); else if(k==="hide"){ const g = byId(id); b.disabled = true; putG(g, {hid:!g.hid}).then(async r => { b.disabled = false; if(r.err) return say(r.err); await pull(); sheetBack(); }); }
+  else if(k==="report") openReport(); else if(k==="cpnew") copyText(NEWS, b); else if(k==="mkkey") mkKey(b); else if(k==="unlock") unlock(b);
+  else if(k==="f"){ F[d.k] = d.k==="d" ? +d.v : d.v; refreshSheet(); } else if(k==="stu") openStu(id); else if(k==="lock"){ LS.del("pk"); PK = null; LOG = {}; CUR = null; closeSheet(); } });
+window.SLG = {top:() => `<div id="sg_top">${top()}</div>`, bottom, start(g){ if(g){ const m = LS.get("my", []); if(!m.includes(g)) LS.set("my", [...m, g]); } pull().then(drain); if(LS.get("my", []).length) loadG(); }};
+})();

@@ -1,0 +1,145 @@
+/* Правки статей Словаря по общему коду — работает и в «Расписании», и в отдельном «Словаре ЛА» (slovar/).
+   Сам Словарь (gym/data.json) не меняется: правки лежат в Supabase (scripts/slovar.sql) и накладываются поверх при загрузке.
+   Читают правки все; менять может тот, кто ввёл код (проверяет сервер). Правка: {t, zh, d, dz, say:[…], goal:[рус, кит], dose:{возраст: текст}, how:[[рус, кит], …]} —
+   только изменённые поля. Журнал «было — стало» видят те, кто ввёл код: «Проверено», «Переозвучить», «Отменить».
+   Пользуется общим из app.js: LS, rpc, esc, icon, pushSheet, openSheet, refreshSheet, sheetBack, closeSheet, toast, render, state, SH, $. */
+(function(){
+const TXT = ["t","zh","d","dz","say"], TM = ["goal","dose","how"], AGES = [["1-4","1–4 класс"],["5-8","5–8 класс"],["9-11","9–11 класс"],["sport","Студенты"]];
+const NAME = {t:"Название", zh:"Название на китайском", d:"Описание", dz:"Описание на китайском", say:"Как сказать", goal:"Зачем", dose:"Сколько", how:"Как исправить"};
+const same = (a, b) => JSON.stringify(a===undefined ? null : a)===JSON.stringify(b===undefined ? null : b), copy = x => x===undefined ? undefined : JSON.parse(JSON.stringify(x));
+let C = LS.get("slEdits", null); if(!C || !C.items) C = {ver:"", items:{}};
+let H = null, FEED = null, FERR = "", busy = false;   // H — Словарь (gym.js): item, tm, reindex, redraw
+const me = () => LS.get("slMe", null);                // {code, who} — после верного кода
+
+/* ---------- наложение ---------- */
+const tmOf = (T, k, id) => { for(const ch in T||{}) if(T[ch][k] && T[ch][k][id]) return T[ch][k][id]; return null; };
+const src = (T, id, f) => tmOf(T, f==="how" ? "fix" : "ex", id);
+function put(it, T, v){   // сначала вернуть исходное, потом положить правку: повторное наложение безопасно
+  const b = it._b || (it._b = {}); let ch = false;
+  TXT.concat(TM).forEach(f => { const o = TXT.includes(f) ? it : src(T, it.id, f); if(!o) return;
+    if(!(f in b)){ if(!v || v[f]===undefined) return; b[f] = copy(o[f]); }
+    const nv = v && v[f]!==undefined ? copy(f==="dose" ? Object.assign({}, b[f], v[f]) : v[f]) : copy(b[f]);
+    if(!same(o[f], nv)){ o[f] = nv; ch = true; } });
+  return ch;
+}
+function patch(d){ const m = {}; (d.items||[]).forEach(it => m[it.id] = it); for(const id in C.items) if(m[id] && C.items[id].v) put(m[id], d.athlTm, C.items[id].v); }
+function applyAll(){ if(!H) return false; let n = 0; H.items().forEach(it => { const e = C.items[it.id]; if((e && e.v || it._b) && put(it, H.T(), e && e.v)){ H.reindex(it); n++; } }); return n > 0; }
+async function pull(){
+  try{ const r = await rpc("sl_list", {p_ver:C.ver||""}); if(r && !r.same && r.items){ C = {ver:r.ver, items:r.items}; try{ LS.set("slEdits", C); }catch(e){} if(applyAll()) H.redraw(); } }catch(e){}   // нет сети — остаются правки, сохранённые на телефоне
+}
+async function feed(){ const m = me(); if(!m) return; try{ const r = await rpc("sl_feed", {p_code:m.code}); if(r.err){ FERR = r.err; if(r.err==="code"){ LS.del("slMe"); FEED = null; } } else { FEED = r.rows; FERR = ""; } }catch(e){ FERR = "net"; }
+  if($("sl_feed")) refreshSheet(); place(); }
+function place(){ const b = document.querySelector("[data-slrow]"); if(!b) return; b.remove(); const g = document.querySelector("#gmain .gtiles"); if(!g) return; if(nNew()) g.insertAdjacentHTML("beforebegin", row()); else g.parentElement.lastElementChild.insertAdjacentHTML("afterend", row()); }   // есть непроверенные — плашка над разделами, нет — внизу
+function attach(h){ H = h; pull(); feed(); }
+let seen = Date.now();
+document.addEventListener("visibilitychange", () => { if(document.visibilityState==="visible" && H && Date.now()-seen > 60000){ seen = Date.now(); pull(); feed(); } });
+
+/* ---------- ударение: в данных «`» после гласной, в полях — видимый знак ---------- */
+const show = s => String(s||"").replace(/`/g, "\u0301"), back = s => String(s||"").replace(/\u0301/g, "`").replace(/[ \t]+/g, " ").trim();
+const ERR = {code:"Код не подошёл", wait:"Слишком много неверных попыток. Подождите 15 минут", conflict:"Эту статью только что поправил другой человек. Закройте окно и откройте статью ещё раз", bad:"Не получилось сохранить: проверьте поля", net:"Нет связи. Проверьте интернет и попробуйте ещё раз"};
+const say = (id, k) => { const m = $(id); if(m) m.textContent = ERR[k] || k || ""; };
+const call = async (fn, a) => { try{ return await rpc(fn, a); }catch(e){ return {err:"net"}; } };
+
+/* ---------- вход по коду ---------- */
+function openLogin(){
+  const m = me() || {};
+  pushSheet(() => openSheet(`<h2>Правка словаря</h2><p class="muted">Введите код: появится кнопка «Изменить» у каждой статьи.</p>
+    <div class="form"><label>Код<input id="sl_code" autocomplete="off" autocapitalize="off" spellcheck="false"></label><label>Как подписывать ваши правки<input id="sl_who" maxlength="40" value="${esc(m.who||"")}" placeholder="Имя"></label></div>
+    <div class="btnrow"><button class="btn" data-sl="login">Войти</button></div><p id="sl_m" role="status" class="muted"></p>`));
+}
+async function login(b){
+  const code = $("sl_code").value.trim(), who = $("sl_who").value.trim(); if(!code) return say("sl_m", "Введите код"); if(!who) return say("sl_m", "Напишите имя");
+  b.disabled = true; const r = await call("sl_check", {p_code:code}); b.disabled = false; if(!r.ok) return say("sl_m", r.err || "net");
+  LS.set("slMe", {code, who}); closeSheet(() => { toast("Готово: теперь можно менять статьи"); render(); }); feed();
+}
+
+/* ---------- окно правки ---------- */
+const ta = (id, label, val, n) => `<label>${label}<textarea id="${id}" rows="${n||2}">${esc(show(val))}</textarea></label>`;
+function openEdit(id){
+  const it = H.item(id); if(!it) return; const ex = src(H.T(), id, "goal"), fx = src(H.T(), id, "how");
+  pushSheet(() => openSheet(`<div data-sledit="${esc(id)}"><h2>Изменить статью</h2>
+    <div class="form">${ta("sl_t", NAME.t, it.t, 1)}${ta("sl_d", NAME.d, it.d, 6)}${ta("sl_say", NAME.say + " — каждая фраза с новой строки", (it.say||[]).join("\n"), 3)}
+    <button type="button" class="btn small ghost" data-sl="acc">Ударение</button><p class="muted small">Поставьте курсор сразу после гласной и нажмите «Ударение». Ещё раз — убрать.</p>
+    ${ex ? ta("sl_goal", NAME.goal, ex.goal[0], 2) + AGES.filter(a => ex.dose[a[0]]).map(a => `<label>${NAME.dose}: ${a[1]}<input id="sl_dose_${a[0]}" value="${esc(ex.dose[a[0]])}"></label>`).join("") : ""}
+    ${fx ? ta("sl_how", NAME.how + " — каждый совет с новой строки", fx.how.map(x => x[0]).join("\n"), 4) : ""}</div>
+    <details class="tw:my-3"><summary class="tw:min-h-11 tw:cursor-pointer tw:py-2 tw:font-semibold">Китайский перевод</summary><div class="form">${ta("sl_zh", NAME.zh, it.zh, 1)}${ta("sl_dz", NAME.dz, it.dz, 5)}${ex ? ta("sl_goalz", NAME.goal, ex.goal[1], 2) : ""}${fx ? ta("sl_howz", NAME.how, fx.how.map(x => x[1]).join("\n"), 4) : ""}</div></details>
+    <div class="form">${ta("sl_note", "Что исправить в рисунке, анимации или озвучке", "", 2)}</div>
+    <div class="btnrow"><button class="btn" data-sl="save">Сохранить</button>${C.items[id] && C.items[id].v ? `<button class="btn ghost" data-sl="orig">Вернуть исходный текст</button>` : ""}</div><p id="sl_m" role="status" class="muted"></p></div>`));
+  document.querySelectorAll("[data-sledit] textarea").forEach(e => { if(e.offsetParent) grow(e); });
+}
+const lines = id => back2($(id).value), back2 = s => String(s).split("\n").map(back).filter(Boolean);
+function collect(id){   // все поля формы → правка целиком; поле, равное исходному, в неё не входит
+  const it = H.item(id), b = it._b || {}, ex = src(H.T(), id, "goal"), fx = src(H.T(), id, "how"), now = {}, v = {}, bad = [];
+  now.t = back($("sl_t").value.replace(/\n/g, " ")); now.zh = back($("sl_zh").value.replace(/\n/g, " ")); now.d = back($("sl_d").value); now.dz = back($("sl_dz").value); now.say = lines("sl_say");
+  if(!now.t) bad.push("Напишите название"); if(!now.d) bad.push("Напишите описание");
+  if(ex){ now.goal = [back($("sl_goal").value), back($("sl_goalz").value)]; now.dose = {}; AGES.forEach(a => { const e = $("sl_dose_" + a[0]); if(e) now.dose[a[0]] = e.value.trim() || ex.dose[a[0]]; }); }
+  if(fx){ const r = lines("sl_how"), z = lines("sl_howz"); now.how = r.map((x, i) => [x, z[i] || ""]); if(!r.length) bad.push("Напишите, как исправить"); }
+  for(const f in now){ const o = TXT.includes(f) ? it : src(H.T(), id, f), base = f in b ? b[f] : o[f], eq = Array.isArray(base) || typeof base==="object" ? same(norm(base), norm(now[f])) : back(base)===now[f];
+    if(!eq) v[f] = f==="dose" ? Object.fromEntries(Object.entries(now.dose).filter(([k, x]) => x!==base[k])) : now[f]; }
+  return {v:Object.keys(v).length ? v : null, bad:bad[0]};
+}
+const norm = x => Array.isArray(x) ? x.map(norm) : x && typeof x==="object" ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, norm(y)])) : back(x);
+function full(id, v){ const it = H.item(id), b = it._b || {}, o = {}; TXT.concat(TM).forEach(f => { const s = TXT.includes(f) ? it : src(H.T(), id, f); if(s) o[f] = v && v[f]!==undefined ? (f==="dose" ? Object.assign({}, f in b ? b[f] : s[f], v[f]) : v[f]) : f in b ? b[f] : s[f]; }); return o; }   // статья целиком с правкой v
+async function send(id, v, msg){   // true — сохранено
+  const m = me(); if(!m){ openLogin(); return false; }
+  const cur = C.items[id], a = full(id, cur && cur.v), z = full(id, v), was = {}; Object.keys(z).forEach(f => { if(!same(a[f], z[f])) was[f] = a[f]===undefined ? null : a[f]; });
+  if(!Object.keys(was).length) return true;
+  const r = await call("sl_put", {p_code:m.code, p_who:m.who, p_id:id, p_prev:cur ? cur.n : 0, p_v:v, p_was:was});
+  if(r.err){ say(msg, r.err); if(r.err==="conflict") pull(); return false; }
+  C.items[id] = {n:r.n, v}; C.ver = ""; try{ LS.set("slEdits", C); }catch(e){}   // номер версии сбрасываем: следующая проверка возьмёт полный список
+  if(put(H.item(id), H.T(), v)) H.reindex(H.item(id)); feed(); return true;
+}
+async function save(b){
+  const id = b.closest("[data-sledit]").dataset.sledit, c = collect(id), note = $("sl_note").value.trim(); if(c.bad) return say("sl_m", c.bad); if(busy) return;
+  busy = true; b.disabled = true; let ok = await send(id, c.v, "sl_m");
+  if(ok && note){ const m = me(), r = await call("sl_note", {p_code:m.code, p_who:m.who, p_id:id, p_text:note}); if(r.err){ ok = false; say("sl_m", r.err); } else feed(); }
+  busy = false; b.disabled = false; if(ok){ sheetBack(); toast(note ? "Сохранено, замечание отправлено" : "Сохранено: правку уже видят все"); setTimeout(() => H.redraw(), 80); }
+}
+function accent(){   // знак ударения у курсора в том поле, где он стоял
+  const e = LAST; if(!e || !document.body.contains(e)) return toast("Сначала поставьте курсор после гласной"); const p = e.selectionStart, s = e.value;
+  if(s[p]==="\u0301" || s[p-1]==="\u0301"){ const q = s[p]==="\u0301" ? p : p-1; e.value = s.slice(0, q) + s.slice(q+1); e.focus(); e.setSelectionRange(q, q); return; }
+  if(!/[аеёиоуыэюя]/i.test(s[p-1]||"")){ e.focus(); return toast("Курсор должен стоять сразу после гласной"); }
+  e.value = s.slice(0, p) + "\u0301" + s.slice(p); e.focus(); e.setSelectionRange(p+1, p+1);
+}
+const grow = e => { e.style.minHeight = "0"; e.style.height = "auto"; e.style.height = e.scrollHeight + 4 + "px"; };   // поле — по высоте текста
+document.addEventListener("input", e => { if(e.target.matches && e.target.matches("[data-sledit] textarea")) grow(e.target); });
+document.addEventListener("toggle", e => { if(e.target.closest && e.target.closest("[data-sledit]")) e.target.querySelectorAll("textarea").forEach(grow); }, true);
+let LAST = null; document.addEventListener("focusin", e => { if(e.target.matches && e.target.matches("[data-sledit] textarea")) LAST = e.target; });
+
+/* ---------- журнал правок ---------- */
+const ST = {new:"новое", ok:"проверено", voice:"ждёт переделки", done:"переделано", merged:"внесено в словарь"};
+const voiceF = r => r.kind==="ed" && r.was && ("t" in r.was || "say" in r.was), zhF = r => { const w = r.was; return !!w && r.kind==="ed" && !!r.v && ("d" in w && !("dz" in w) || "t" in w && !("zh" in w) || pair(r, "goal") || pair(r, "how")); };
+const pair = (r, f) => { const a = r.was[f], z = r.v && r.v[f]; if(!a || !z) return false; const p = x => f==="goal" ? [x] : x, k = i => JSON.stringify(p(a).map(y => y[i]))!==JSON.stringify(p(z).map(y => y[i])); return k(0) && !k(1); };
+const when = s => new Date(s).toLocaleString("ru-RU", {day:"numeric", month:"long", hour:"2-digit", minute:"2-digit"});
+const nNew = () => (FEED||[]).filter(r => r.st==="new").length;
+const title = id => { const it = H && H.item(id); return it ? show(it.t) : id; };
+const str = (f, x) => x==null ? "—" : f==="say" ? x.join("\n") : f==="goal" ? x.filter(Boolean).join("\n") : f==="how" ? x.map(y => y.filter(Boolean).join(" ")).join("\n") : f==="dose" ? AGES.filter(a => x[a[0]]).map(a => a[1] + ": " + x[a[0]]).join("\n") : x;
+function openFeed(){ feed();
+  pushSheet(() => { const L = FEED||[], g = [["Новые", L.filter(r => r.st==="new")], ["Ждут переделки", L.filter(r => r.st==="voice")], ["Раньше", L.filter(r => !["new","voice"].includes(r.st))]];
+    openSheet(`<div id="sl_feed"><h2>Правки словаря</h2>${FERR ? `<p class="muted">${ERR[FERR]||""}</p>` : !FEED ? `<p class="muted">Загружаем…</p>` : !L.length ? `<p class="muted">Правок пока нет.</p>` : ""}${g.filter(x => x[1].length).map(([h, rs]) => `<h3>${h}</h3><div class="list">${rs.map(r => `<button class="row" data-sl="one" data-n="${r.n}"><span><b>${esc(title(r.id))}</b><small>${esc(r.who)} · ${when(r.at)} · ${r.kind==="note" ? "замечание" : Object.keys(r.was||{}).map(f => NAME[f].toLowerCase()).join(", ")}</small></span>${icon("chev","sm muted")}</button>`).join("")}</div>`).join("")}
+    <p class="tw:mt-6"><button class="btn small ghost" data-sl="out">Выйти из режима правки</button></p></div>`); });
+}
+function openOne(n){
+  pushSheet(() => { const r = (FEED||[]).find(x => x.n===n); if(!r) return openSheet(`<p class="muted">Запись не найдена.</p>`);
+    const z = r.kind==="ed" && H.item(r.id) ? full(r.id, r.v) : {}, box = (h, x, dim) => `<div class="tw:mt-1 tw:rounded-xl tw:p-3 tw:text-base tw:leading-6 tw:whitespace-pre-line ${dim ? "tw:bg-[var(--card2)] tw:text-[var(--muted)]" : "tw:bg-[var(--accent-soft)]"}"><span class="tw:block tw:text-sm tw:font-semibold">${h}</span>${esc(show(x))}</div>`;
+    openSheet(`<h2>${esc(title(r.id))}</h2><p class="muted">${esc(r.who)} · ${when(r.at)} · ${ST[r.st]}</p>
+      ${r.kind==="note" ? box("Замечание", r.v.text) : Object.keys(r.was||{}).map(f => `<h3>${NAME[f]}</h3>${box("Было", str(f, r.was[f]), true)}${box("Стало", str(f, z[f]))}`).join("")}
+      ${voiceF(r) ? `<p class="tw:mt-4">Изменились слова, которые озвучены. Старая запись к ним больше не включается, пока читает голос телефона.</p>` : ""}${zhF(r) ? `<p class="tw:mt-2">Русский текст изменился, а китайский остался прежним. Проверьте перевод.</p>` : ""}
+      <div class="btnrow tw:flex-wrap">${r.st==="new"||r.st==="voice"||r.st==="done" ? `<button class="btn" data-sl="mark" data-n="${n}" data-st="ok">Проверено</button>` : ""}${r.st!=="voice" && r.st!=="merged" ? `<button class="btn ghost" data-sl="mark" data-n="${n}" data-st="voice">${r.kind==="note" ? "Передать на переделку" : "Переозвучить"}</button>` : ""}<button class="btn ghost" data-gopen="${esc(r.id)}">Открыть статью</button>${r.kind==="ed" ? `<button class="btn ghost" data-sl="undo" data-n="${n}">${r.last ? "Отменить правку" : "Вернуть этот вариант"}</button>` : ""}</div><p id="sl_m" role="status" class="muted"></p>`); });
+}
+async function mark(b){ const m = me(), n = +b.dataset.n; if(!m) return; b.disabled = true; const r = await call("sl_mark", {p_code:m.code, p_n:n, p_st:b.dataset.st}); b.disabled = false; if(r.err) return say("sl_m", r.err);
+  const x = (FEED||[]).find(y => y.n===n); if(x) x.st = b.dataset.st; place(); sheetBack(); }
+async function undo(b){ const r = (FEED||[]).find(x => x.n===+b.dataset.n); if(!r || busy) return; busy = true; b.disabled = true; await pull(); const ok = await send(r.id, r.last ? r.pv : r.v, "sl_m"); busy = false; b.disabled = false; if(ok){ sheetBack(); toast("Готово"); setTimeout(() => H.redraw(), 80); } }
+
+/* ---------- кнопки в Словаре ---------- */
+const btn = it => me() && !it.my && !it._zm ? `<button data-sl="edit" data-id="${esc(it.id)}">Изменить</button>` : "";
+const row = () => { const n = nNew(); return `<button class="gzmtog${n ? " on" : ""}" data-slrow data-sl="${me() ? "feed" : "enter"}"><b>${icon("edit","sm")}</b><span>${me() ? "Правки словаря" : "Править словарь"}<small>${me() ? (n ? "Есть непроверенные" : "Журнал изменений") : "Вход по коду"}</small></span>${n ? `<i>${n}</i>` : icon("chev","sm muted")}</button>`; };
+const visible = () => !!me() || !!window.SLOVAR_LA || (typeof isAdmin==="function" && isAdmin() && typeof pinOk==="function" && pinOk());   // в «Расписании» вход видит только владелец, в «Словаре ЛА» — все
+const top = () => visible() && nNew() ? row() : "", bottom = () => visible() && !nNew() ? row() : "";
+document.addEventListener("click", e => { const b = e.target.closest && e.target.closest("[data-sl]"); if(!b || !H) return; const k = b.dataset.sl;
+  if(k==="enter") openLogin(); else if(k==="login") login(b); else if(k==="edit") openEdit(b.dataset.id); else if(k==="save") save(b); else if(k==="acc") accent();
+  else if(k==="orig"){ if(busy) return; busy = true; send(b.closest("[data-sledit]").dataset.sledit, null, "sl_m").then(ok => { busy = false; if(ok){ sheetBack(); toast("Вернули исходный текст"); setTimeout(() => H.redraw(), 80); } }); }
+  else if(k==="feed") openFeed(); else if(k==="one") openOne(+b.dataset.n); else if(k==="mark") mark(b); else if(k==="undo") undo(b);
+  else if(k==="out"){ LS.del("slMe"); FEED = null; closeSheet(() => render()); } });
+window.SLED = {patch, attach, btn, top, bottom};
+})();
