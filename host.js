@@ -149,7 +149,8 @@ const imp = raw => crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decry
 const dec = async (u, k) => new Uint8Array(await crypto.subtle.decrypt({name:"AES-GCM", iv:u.slice(4,16)}, k, u.slice(16)));
 async function keyOf(code){ const te = new TextEncoder(), b = await crypto.subtle.importKey("raw", te.encode(code.trim().toLowerCase()), "PBKDF2", false, ["deriveBits"]);
   return new Uint8Array(await crypto.subtle.deriveBits({name:"PBKDF2", salt:te.encode("slovar-la-v1"), iterations:200000, hash:"SHA-256"}, b, 256)); }
-async function sfetch(url){ const r = await fetch(url); if(!r.ok) return {ok:false, status:r.status, json:async () => null}; let u = new Uint8Array(await r.arrayBuffer());
+let FRESH = false; try{ FRESH = !!sessionStorage.getItem("slFresh"); sessionStorage.removeItem("slFresh"); }catch(e){}   // страницу потянули вниз: статьи берём с сайта, а не из памяти телефона
+async function sfetch(url){ const r = await fetch(url, FRESH ? {cache:"no-cache"} : undefined); if(!r.ok) return {ok:false, status:r.status, json:async () => null}; let u = new Uint8Array(await r.arrayBuffer());
   if(isSealed(u)){ if(!KEY) throw new Error("nokey"); u = await dec(u, KEY); } return {ok:true, status:200, bytes:u, json:async () => JSON.parse(new TextDecoder().decode(u))}; }
 async function tryCode(code, chk){ const raw = await keyOf(code), k = await imp(raw); await dec(chk, k); KEY = k; LS.set("key", b64(raw)); LS.set("rc", code.trim()); }   // rc — код для чтения: он нужен, чтобы учитель мог скопировать ссылку для группы
 /* первый заход: язык спрашиваем до всего остального и сразу на двух языках. Не спрашиваем, если уже выбран, если словарь раньше открывали и по ссылкам переустановки и владельца */
@@ -175,7 +176,20 @@ function ask(chk){ head(); $("main").innerHTML = `<div class="form tw:mt-6"><p c
   const go1 = async () => { const v = $("g_c").value; if(!v.trim()) return; try{ await tryCode(v, chk); start(); }catch(e){ $("g_m").textContent = Z() ? "访问码不正确" : "Код не подошёл"; } };
   $("g_ok").onclick = go1; $("g_c").onkeydown = e => { if(e.key==="Enter") go1(); }; }
 let GRP = "", INS = false;
-function start(){ READY = true; if(!history.state || !history.state.screen) history.replaceState({screen:"dict"}, ""); SLG.start(GRP); ACC.tin(); render(); ACC.sync(); ACC.invite(); if(INS){ INS = false; pushSheet(install); }
+/* вернулись в словарь — открываем то же место: телефон выгружает приложение из памяти, и без этого оно начинало бы с главной. Помним час: вкладку, папку, прокрутку и открытую статью.
+   Пишем каждые 2 секунды, а не только при уходе: при резком закрытии телефон о нём не предупреждает */
+let VW = null, VP = null, VS = "";   // VW — куда вернуться, VP — ещё возвращаемся (рисунки и статьи грузятся)
+function saveView(){ if(!READY || VP || document.visibilityState==="hidden" && saveView.off) return; const s = history.state || {}, a = document.querySelector("#modal.open .gsheet.gitem"), v = {g:s.gym || null, y:Math.round(scrollY), it:a ? a.dataset.gid : "", tab:SLG.tab()}, k = JSON.stringify(v); if(k===VS && Date.now()-saveView.t<60000) return; VS = k; saveView.t = Date.now(); LS.set("view", {...v, t:Date.now()}); }
+document.addEventListener("visibilitychange", () => { if(document.visibilityState==="hidden"){ saveView(); saveView.off = true; } else saveView.off = false; }); addEventListener("pagehide", saveView);
+function viewBack(){ const v = LS.get("view"), s = history.state || {}; if(!v || INS || !(Date.now()-v.t<3600e3) || /[#&](g|t|own)=/.test(HASH0)) return false; VW = v; VP = v; const g = v.g;
+  if(!s.gym && g && (g.topic || g.ch || g.tab!=="dict")){   // запуск заново: восстанавливаем и шаги, чтобы «назад» вёл в раздел, потом на главную
+    const st = (x, dp) => history.pushState({screen:"dict", gym:{topic:g.topic, ch:null, cat:null, tab:"dict", open:false, sub:false, tdp:g.topic ? 1 : undefined, ...x, dp}}, ""); let n = 0; if(g.topic && g.ch) st({}, ++n); if(g.ch && (g.open || g.sub || g.tab!=="dict")) st({ch:g.ch}, ++n); st({...g, tdp:g.topic ? 1 : undefined}, ++n); }
+  return true; }
+function viewOpen(){ const v = VP, t0 = Date.now(), end = () => { VP = null; ["touchstart","wheel","keydown","mousedown"].forEach(k => removeEventListener(k, end)); }; ["touchstart","wheel","keydown","mousedown"].forEach(k => addEventListener(k, end, {passive:true}));   // человек уже сам что-то делает — не мешаем
+  const art = () => { if(v.it && GYM.item(v.it) && !$("modal").classList.contains("open")){ const b = document.body.appendChild(document.createElement("button")); b.dataset.gopen = v.it; b.click(); b.remove(); } }, step = () => { if(VP!==v) return; if(GYM.tree()){ scrollTo(0, v.y); if(Math.abs(scrollY-v.y)<3 || Date.now()-t0>6000){ end(); return stale(art); } } if(Date.now()-t0>20000) return end(); setTimeout(step, 80); };
+  // после обновления страницы в истории остаётся шаг закрытого окна: сначала снимаем его
+  const n = (history.state || {}).sheet, stale = f => { if(!n) return f(); let done = false; const go = () => { if(!done){ done = true; afterClose = null; f(); } }; afterClose = go; history.go(-n); setTimeout(go, 500); }; step(); }
+function start(){ READY = true; if(!history.state || !history.state.screen) history.replaceState({screen:"dict"}, ""); const back = viewBack(); SLG.start(GRP, VW && VW.tab); ACC.tin(); render(); if(back) viewOpen(); setInterval(saveView, 2000); ACC.sync(); ACC.invite(); if(INS){ INS = false; pushSheet(install); }
   sfetch("gym/notify.json").then(r => r.json()).then(x => { if(x) DATA.notify = x.t; }).catch(() => {});
   if("serviceWorker" in navigator && location.protocol==="https:") navigator.serviceWorker.register("sw.js").catch(() => {}); }
 
@@ -281,6 +295,20 @@ addEventListener("popstate", e => { if(afterClose){ const f = afterClose; afterC
   if(sheetEntry){ sheetEntry--; if(sheetEntry>0 && SH.length>1){ SH.pop(); refreshSheet(); } else { SH = []; sheetEntry = 0; shut(); } return; }
   GYM.restore(e.state && e.state.gym || null); render(); });
 document.addEventListener("keydown", e => { if(e.key==="Escape" && $("modal").classList.contains("open")){ e.preventDefault(); sheetBack(); } });
+/* потянуть страницу вниз — обновить. Свой жест, а не браузерный: в приложении с экрана iPhone браузерного нет. Открытое окно, перенос строк и ввод не трогаем */
+(function(){
+  let y0 = null, x0 = 0, d = 0, on = false, busy = false, el = null; const MAX = 74;
+  const box = () => el || (el = document.body.appendChild(Object.assign(document.createElement("div"), {id:"ptr", className:"tw:pointer-events-none tw:fixed tw:left-1/2 tw:top-0 tw:z-30 tw:flex tw:size-11 tw:items-center tw:justify-center tw:rounded-full tw:bg-[var(--card)] tw:text-[var(--accent)] tw:shadow-md"})));
+  const put = (v, anim) => { const b = box(); b.style.transition = anim ? "transform .2s, opacity .2s" : "none"; b.style.transform = `translate(-50%, calc(${v - 50}px + env(safe-area-inset-top)))`; b.style.opacity = Math.min(1, v/40); if(!busy) b.innerHTML = `<span class="tw:flex" style="transform:rotate(${Math.round(v*4)}deg);opacity:${v>=MAX ? 1 : .5}">${icon("refresh")}</span>`; };
+  const move = e => { if(y0===null) return; const t = e.touches[0], dy = t.clientY - y0; if(e.touches.length>1 || scrollY>0) return stop(); if(!on){ if(Math.abs(dy)<8 && Math.abs(t.clientX - x0)<8) return; if(dy<=0 || Math.abs(t.clientX - x0)>dy) return stop(); on = true; } if(e.cancelable) e.preventDefault(); d = Math.min(110, Math.max(0, dy*.5)); put(d); };
+  const stop = () => { y0 = null; removeEventListener("touchmove", move); if(on && !busy) put(0, true); on = false; d = 0; };
+  const inner = n => { for(; n && n!==document.body; n = n.parentElement) if(n.scrollTop>0) return true; return false; };
+  addEventListener("touchstart", e => { const n = e.target; if(y0!==null) return stop(); if(busy || !READY || e.touches.length>1 || scrollY>0 || $("modal").classList.contains("open") || !n.closest(".app") || n.closest("input,textarea,select,canvas,.navrow,.grip") || inner(n)) return; y0 = e.touches[0].clientY; x0 = e.touches[0].clientX; d = 0; addEventListener("touchmove", move, {passive:false}); }, {passive:true});
+  addEventListener("touchcancel", stop);
+  addEventListener("touchend", async () => { if(y0===null) return; if(!on || d<MAX) return stop(); if(!navigator.onLine){ stop(); return toast(Z() ? "没有网络，暂时无法更新" : "Нет интернета, обновить не получится"); }
+    busy = true; box().innerHTML = SPIN; put(MAX, true); stop(); try{ SLG.flush(); await Promise.race([ACC.sync(), new Promise(r => setTimeout(r, 1500))]); }catch(e){}   // сначала дописываем своё в аккаунт
+    try{ sessionStorage.setItem("slFresh", "1"); }catch(e){} saveView(); location.reload(); });
+})();
 // перетаскивание: тянем за ⠿ (или держим строку полсекунды)
 let drag=null;
 function navDragStart(row, y){
