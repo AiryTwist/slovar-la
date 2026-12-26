@@ -2,9 +2,11 @@
    Здесь только обвязка: вход, шапка, окна, «назад». Сам Словарь — docs/gym.js, правки по коду — docs/sled.js.
    Строки «//@app имя» сборка (scripts/slovar.py) заменяет кусками docs/app.js, чтобы не держать вторую копию. */
 window.SLOVAR_LA = {audio:"../raspisanie/gym-audio/"};   // озвучка лежит открыто на соседнем сайте того же адреса
+let READY = false;
 const PFX = "sla:";   // адрес общий с «Расписанием» — ключи в памяти телефона держим отдельно
 const LS = {get:(k, d=null) => { try{ const s = localStorage.getItem(PFX+k); return s===null ? d : JSON.parse(s); }catch(e){ return d; } },
-  set:(k, v) => { try{ localStorage.setItem(PFX+k, JSON.stringify(v)); }catch(e){ toast("Память браузера заполнена"); throw e; } }, del:k => localStorage.removeItem(PFX+k)};
+  set:(k, v) => { const own = READY && OWN.includes(k), was = own ? LS.get(k) : null; try{ localStorage.setItem(PFX+k, JSON.stringify(v)); }catch(e){ toast("Память браузера заполнена"); throw e; } if(own && JSON.stringify(was)!==JSON.stringify(v)) ACC.touch(k, was, v); },
+  del:k => { const had = localStorage.getItem(PFX+k)!==null; localStorage.removeItem(PFX+k); if(READY && had && OWN.includes(k)) ACC.touch(k, null, null); }};
 const HASH0 = location.hash;
 // язык: свой выбор → ссылка с &zh → язык телефона
 if(/[#&]zh(&|$)/.test(location.hash) && !LS.get("lang")) LS.set("lang", "zh");   // запоминаем: адрес после входа очищается
@@ -167,8 +169,8 @@ async function gate(){
 function ask(chk){ head(); $("main").innerHTML = `<div class="form tw:mt-6"><p class="tw:text-base">${Z() ? "请打开老师或同学发来的链接，或在这里输入访问码。" : "Откройте словарь по присланной ссылке или введите код доступа."}</p><label>${Z() ? "访问码" : "Код доступа"}<input id="g_c" autocomplete="off" autocapitalize="off" spellcheck="false"></label><button class="btn" id="g_ok">${Z() ? "打开" : "Открыть"}</button><p id="g_m" role="status" class="muted"></p></div>`;
   const go1 = async () => { const v = $("g_c").value; if(!v.trim()) return; try{ await tryCode(v, chk); start(); }catch(e){ $("g_m").textContent = Z() ? "访问码不正确" : "Код не подошёл"; } };
   $("g_ok").onclick = go1; $("g_c").onkeydown = e => { if(e.key==="Enter") go1(); }; }
-let READY = false, GRP = "", INS = false;
-function start(){ READY = true; if(!history.state || !history.state.screen) history.replaceState({screen:"dict"}, ""); SLG.start(GRP); render(); if(INS){ INS = false; pushSheet(install); }
+let GRP = "", INS = false;
+function start(){ READY = true; if(!history.state || !history.state.screen) history.replaceState({screen:"dict"}, ""); SLG.start(GRP); render(); ACC.sync(); if(INS){ INS = false; pushSheet(install); }
   sfetch("gym/notify.json").then(r => r.json()).then(x => { if(x) DATA.notify = x.t; }).catch(() => {});
   if("serviceWorker" in navigator && location.protocol==="https:") navigator.serviceWorker.register("sw.js").catch(() => {}); }
 
@@ -223,14 +225,15 @@ function install(){ const x = (r, z) => Z() ? z : r, saf = !/CriOS|FxiOS|EdgiOS|
 const insRow = () => isApp() || LS.get("insOff") ? "" : `<div class="tw:relative tw:mt-4"><button class="gzmtog tw:pr-14" data-act="install"><b><img src="icons/${appic()}.svg" alt="" width="30" height="30"></b><span>${Z() ? "安装到手机" : "Установить на телефон"}<small>${Z() ? "像应用一样打开" : "Будет открываться как приложение"}</small></span></button><button data-act="insoff" aria-label="${Z() ? "关闭" : "Убрать"}" class="tw:absolute tw:right-1 tw:top-1/2 tw:flex tw:h-11 tw:w-11 tw:-translate-y-1/2 tw:items-center tw:justify-center tw:border-0 tw:bg-transparent tw:text-[var(--muted)]">${icon("x","sm")}</button></div>`;
 /* сменить значок у установленного приложения можно только переустановкой: ссылка несёт код, группу и цвет, поэтому после удаления ничего не вводят заново */
 /* своё (избранное, свои термины, порядок, настройки, группа, курсы) едет в самой ссылке: сжато, на сервер не попадает. Коды, вход и пароли не кладём */
-const OWN = ["gymFav","myWords","gymRecent","dictHid","dictOrd","dictPin","dictSort","gymCombo","athlWu","gymGrid","gymSlow","gymStill","gymRep3","gymTmAge","gymWuLen","gymWuWho","accent","font","fz","theme","myG","my","mc","teach"];
+const OWN = ["gymFav","myWords","gymRecent","dictHid","dictOrd","dictPin","dictSort","gymCombo","athlWu","gymGrid","gymSlow","gymStill","gymRep3","gymTmAge","gymWuLen","gymWuWho","accent","font","fz","theme","myG","my","mc","teach","ava"];
 const zip = async (u, S) => new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(new S("deflate-raw"))).arrayBuffer());
 let PACK = null;   // null — ещё собираем
-async function pack(){ PACK = null; const o = {}; OWN.forEach(k => { const v = LS.get(k); if(v!==null) o[k] = v; }); try{ const u = await zip(new TextEncoder().encode(JSON.stringify(o)), CompressionStream); let s = ""; u.forEach(b => s += String.fromCharCode(b)); PACK = btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }catch(e){ PACK = false; } }
+async function pack(){ PACK = null; const o = {}; OWN.forEach(k => { const v = k==="ava" ? null : LS.get(k); if(v!==null) o[k] = v; }); try{ const u = await zip(new TextEncoder().encode(JSON.stringify(o)), CompressionStream); let s = ""; u.forEach(b => s += String.fromCharCode(b)); PACK = btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }catch(e){ PACK = false; } }
+const merge = (a, b) => { const key = x => x && typeof x==="object" ? x.id || JSON.stringify(x) : x;   // своё и пришедшее — объединяем, ничего не затираем
+  return a===null ? b : b===null || b===undefined ? a : Array.isArray(a) && Array.isArray(b) ? [...a, ...b.filter(x => !a.some(y => key(y)===key(x)))] : typeof a==="object" && typeof b==="object" ? {...b, ...a} : a; };
 async function unpack(){ const m = /[#&]d=([\w-]+)/.exec(HASH0); if(!m) return; const id = m[1].length + ":" + m[1].slice(-24); if(LS.get("imp")===id) return;   // приложение на iPhone открывается с этим адресом каждый раз — переносим один раз
   try{ const o = JSON.parse(new TextDecoder().decode(await zip(unb64(m[1].replace(/-/g, "+").replace(/_/g, "/")), DecompressionStream)));
-    OWN.forEach(k => { if(!(k in o)) return; const a = LS.get(k), b = o[k], key = x => x && typeof x==="object" ? x.id || JSON.stringify(x) : x;   // здесь уже что-то есть — объединяем, ничего не затираем
-      LS.set(k, a===null ? b : Array.isArray(a) && Array.isArray(b) ? [...a, ...b.filter(x => !a.some(y => key(y)===key(x)))] : a && b && typeof a==="object" && typeof b==="object" ? {...b, ...a} : a); });
+    OWN.forEach(k => { if(k in o) LS.set(k, merge(LS.get(k), o[k])); });
     LS.set("imp", id); theme(); }catch(e){ toast(Z() ? "链接不完整，数据未能恢复" : "Ссылка неполная: записи не перенеслись"); } }
 const appUrl = () => { const n = SLG.group(); return location.pathname + "#k=" + encodeURIComponent(LS.get("rc") || "") + "&ic=" + appic() + (n ? "&gn=" + encodeURIComponent(n) : "") + (Z() ? "&zh" : "") + (PACK ? "&d=" + PACK : ""); };
 function reinst(){ if(PACK===null) pack().then(() => { if(SH[SH.length-1]===reinst) refreshSheet(); }); const x = (r, z) => Z() ? z : r; openSheet(`<h2>${x("Сменить значок на экране","更换桌面图标")}</h2><p>${x("Телефон меняет значок только при новой установке. Это три шага.","手机只有在重新安装时才会更换图标，共三步。")}</p><p class="tw:text-center"><img src="icons/${appic()}.svg" alt="" width="64" height="64"></p>
@@ -238,10 +241,10 @@ function reinst(){ if(PACK===null) pack().then(() => { if(SH[SH.length-1]===rein
   ${PF==="ios" ? `<p class="muted">${x("Удаляйте приложение, только когда ссылка уже отправлена: на iPhone записи словаря удаляются вместе с ним и вернутся из ссылки.","请先把链接发给自己，再删除应用：在 iPhone 上，词典记录会随应用一起删除，打开链接后会恢复。")}</p>` : ""}`); }
 theme(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", theme);
 const GEAR = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>';
-function head(){ $("top").innerHTML = `<h1>${Z() ? "田径词典" : "Словарь ЛА"}</h1><button class="lang" data-act="lang" aria-label="${Z() ? "Русский" : "中文"}">${Z() ? "Ру" : "中"}</button>${READY ? `<button class="lang tw:inline-flex tw:items-center tw:justify-center tw:text-[var(--accent)]" data-act="setup" aria-label="${Z() ? "设置" : "Настройки"}">${GEAR}</button>` : ""}`; }
+function head(){ $("top").innerHTML = `${READY ? ACC.btn() : ""}<h1${+LS.get("fz", 1)>1.1 ? ` class="long"` : ""}>${Z() ? "田径词典" : "Словарь ЛА"}</h1><button class="lang" data-act="lang" aria-label="${Z() ? "Русский" : "中文"}">${Z() ? "Ру" : "中"}</button>${READY ? `<button class="lang tw:inline-flex tw:items-center tw:justify-center tw:text-[var(--accent)]" data-act="setup" aria-label="${Z() ? "设置" : "Настройки"}">${GEAR}</button>` : ""}`; }
 /* настройки: оформление как в «Расписании» → «Внешний вид» */
 function setup(){ const x = (r, z) => Z() ? z : r, th = LS.get("theme", "auto"), ac = LS.get("accent", "base"), own = /^#/.test(ac), seg = (k, def, o) => `<div class="seg">${o.map(([v, n, st]) => `<button data-act="set" data-k="${k}" data-v='${JSON.stringify(v)}' class="${LS.get(k, def)===v ? "on" : ""}" aria-pressed="${LS.get(k, def)===v}"${st ? ` style='font-family:${st}'` : ""}>${n}</button>`).join("")}</div>`;
-  openSheet(`<h2>${x("Настройки","设置")}</h2>${SLG.setup()}
+  openSheet(`<h2>${x("Настройки","设置")}</h2>
     <h3>${x("В статьях сначала показывать","词条中先显示")}</h3>${seg("gymStill", false, [[false, x("Анимацию","动画")], [true, x("Рисунок","静态图")]])}
     <h3>${x("Списки терминов","词条列表")}</h3>${seg("gymGrid", false, [[false, x("Строками","列表")], [true, x("Картинками","图片")]])}
     <h3>${x("Озвучка","朗读速度")}</h3>${seg("gymSlow", false, [[false, x("Обычная","正常")], [true, x("Медленная","慢速")]])}

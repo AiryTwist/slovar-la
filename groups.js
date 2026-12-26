@@ -1,20 +1,27 @@
 /* «Словарь ЛА»: группы и ссылки на Moodle, вход студента через Moodle, учёт времени и отчёт.
    Пароль: уходит с телефона сразу в Moodle (login/token.php), у нас не хранится ни он, ни ключ Moodle — только имя и логин на самом телефоне.
-   Учёт: телефон шифрует сводку захода открытым ключом (ECDH P-256 + AES-GCM); закрытый ключ лежит в базе под спецкодом. База — scripts/slovar2.sql.
+   Учёт: телефон шифрует сводку захода открытым ключом (ECDH P-256 + AES-GCM); закрытый ключ лежит в базе под учительским кодовым словом. База — scripts/slovar2.sql.
    Учёт идёт, только если учитель включил его для группы, а студент вошёл и согласился. */
 (function(){
 const tx = (r, z) => Z() ? z : r, MD = "https://moodle.herzen.spb.ru/", te = new TextEncoder(), td = new TextDecoder();
 const b64 = u => { let s = ""; new Uint8Array(u).forEach(x => s += String.fromCharCode(x)); return btoa(s); }, un = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 const hex = n => [...crypto.getRandomValues(new Uint8Array(n))].map(x => x.toString(16).padStart(2, "0")).join("");
 const call = async (f, a) => { try{ return await rpc(f, a); }catch(e){ return {err:"net"}; } };
-const ERR = {net:["Нет связи. Проверьте интернет и попробуйте ещё раз","没有网络，请检查后再试"], code:["Код для правок больше не подходит. Войдите заново"], wait:["Слишком много неверных попыток. Подождите 15 минут"], bad:["Не получилось сохранить: проверьте название и ссылку"], dup:["Такая группа уже есть"], full:["Слишком много групп"], have:["Спецкод уже создан. Введите его"]};
+const ERR = {net:["Нет связи. Проверьте интернет и попробуйте ещё раз","没有网络，请检查后再试"], code:["Код для правок больше не подходит. Войдите заново"], wait:["Слишком много неверных попыток. Подождите 15 минут"], bad:["Не получилось сохранить: проверьте название и ссылку"], dup:["Такая группа уже есть"], full:["Слишком много групп"], have:["Отчёт уже настроен. Откройте его ещё раз"]};
 const err = k => { const e = ERR[k]; return e ? tx(e[0], e[1] || e[0]) : k; }, say = (k, id) => { const m = $(id || "sg_m"); if(m) m.textContent = k ? err(k) : ""; };
 const yr = (d = new Date()) => d.getFullYear() - (d.getMonth() < 7 ? 1 : 0), yl = y => `${y}/${String(y+1).slice(2)}`;   // учебный год: с августа
 const code = () => (LS.get("slMe") || {}).code, byId = id => R.rows.find(g => g.id===id);
 let R = LS.get("grps", null) || {pub:null, rows:[]}, U = LS.get("user", null), TMP = null, busy = false;   // U — {id, name, login}; TMP — ключ Moodle учителя, только до закрытия страницы
 const myG = () => LS.get("myG", {});   // {учебный год: название} — группа, которую студент выбрал сам; my — номера групп из ссылок
-const mine = () => { const g = myG(), my = LS.get("my", []); return R.rows.filter(x => my.includes(x.id) || !x.hid && g[x.year] && nrm(g[x.year])===nrm(x.name)); };
-async function pull(){ const r = await call("sl_grps", {}); if(r && r.rows){ R = r; LS.set("grps", R); redraw(); } }
+/* «когорта»: 1об ПО_фо-1/25 → 2об ПО_фо-1/25 — та же группа через год. Поэтому прошлые курсы Moodle видны без входа, а в сентябре группа переходит сама */
+const coh = (n, y) => { const m = /^(\d)(.+)$/.exec(nrm(n)); return m ? (y - m[1] + 1) + "|" + m[2] : y + "|" + nrm(n); };
+function mine(){ const g = myG(), my = LS.get("my", []), C = new Set([...Object.keys(g).map(y => coh(g[y], +y)), ...my.map(byId).filter(Boolean).map(x => coh(x.name, x.year))]); const L = R.rows.filter(x => my.includes(x.id) || !x.hid && C.has(coh(x.name, x.year)));
+  return [...L, ...Object.values(MDA).filter(a => C.has(coh(a.name, a.year)) && !R.rows.some(x => x.year===a.year && nrm(x.name)===nrm(a.name) && LA(x.subj)))]; }
+/* ссылки на Moodle робот берёт из расписания Герцена (groups.json → md): и этот год, и прошлые. Преподаватель может вписать свою — тогда главная она */
+let MDA = {}; const mdA = g => LA(g.subj||"") ? (MDA[g.year + "|" + nrm(g.name)] || {}).moodle || "" : "";
+const fill = () => R.rows.forEach(g => { if(g.au || !g.moodle){ g.moodle = mdA(g); g.au = !!g.moodle; } });
+function curName(){ const y = yr(), g = myG(); if(g[y]) return g[y]; const w = mine().find(x => x.year===y); if(w) return w.name; const l = Math.max(0, ...Object.keys(g).map(Number)); if(!l || l>y) return ""; const c = coh(g[l], l); return GJ && GJ.year===y && (GJ.all.find(a => coh(a[1], y)===c)||[])[1] || ""; }
+async function pull(){ const r = await call("sl_grps", {}); if(r && r.rows){ R = r; fill(); LS.set("grps", R); redraw(); } }
 const redraw = () => { const a = document.querySelector("#sg_top"); if(a) a.innerHTML = top(); if($("sg_live")) refreshSheet(); };
 
 /* ---------- Moodle ---------- */
@@ -34,7 +41,7 @@ const gname = g => `${esc(g.name)}<small>${esc(what(g))}<br>${esc(g.subj)} · ${
 /* groups.json собирает робот (slovar/robot/groups.py): группы учителя из расписания и все группы вуза с расшифровкой */
 const TEACH0 = "3226", nrm = n => n.replace(/\/\d\d\s*$/, "").toLowerCase().replace(/[^a-zа-яё0-9]/g, "");
 let GJ = null, IX = {}, gjP = null;
-const loadG = () => gjP || (gjP = fetch("groups.json").then(r => r.json()).then(j => { GJ = j; IX = {}; j.all.forEach(a => { IX[j.year + "|" + nrm(a[1])] = [a[5] + " курс", a[4], a[3], a[6]<0 ? "" : j.dir[a[6]], j.fac[a[2]]]; }); Object.values(j.t).forEach(t => t.forEach(x => { IX[x[0] + "|" + nrm(x[1])] = x[3].split("|"); })); redraw(); }).catch(() => { gjP = null; }));
+const loadG = () => gjP || (gjP = fetch("groups.json").then(r => r.json()).then(j => { GJ = j; IX = {}; j.all.forEach(a => { IX[j.year + "|" + nrm(a[1])] = [a[5] + " курс", a[4], a[3], a[6]<0 ? "" : j.dir[a[6]], j.fac[a[2]]]; }); Object.values(j.t).forEach(t => t.forEach(x => { IX[x[0] + "|" + nrm(x[1])] = x[3].split("|"); })); MDA = {}; (j.md || []).forEach(([y, n, id]) => { MDA[y + "|" + nrm(n)] = {id:"", year:y, name:n, subj:"Легкая атлетика", moodle:MD + "course/view.php?id=" + (+id)}; }); fill(); redraw(); }).catch(() => { gjP = null; }));
 const FORM = {"очная":["очно","全日制"], "заочная":["заочно","函授"], "очно-заочная":["очно-заочно","半脱产"]}, LVL = {"бакалавриат":"本科", "магистратура":"硕士", "аспирантура":"博士", "специалитет":"专家"};
 function what(g){   // «1 курс, бакалавриат, очно. Педагогическое образование: физическая культура»; группы нет в списке — читаем само название
   let d = IX[g.year + "|" + nrm(g.name)]; if(!d){ const m = /^\s*(\d)\s*(оз|о|з)\s*([бмса])/i.exec(g.name); if(!m) return ""; d = [m[1] + " курс", {б:"бакалавриат", м:"магистратура", с:"специалитет", а:"аспирантура"}[m[3].toLowerCase()], {о:"очная", з:"заочная", оз:"очно-заочная"}[m[2].toLowerCase()], ""]; }
@@ -42,15 +49,15 @@ function what(g){   // «1 курс, бакалавриат, очно. Педа�
 const mdRow = g => g.moodle ? `<a class="row tw:no-underline tw:text-[var(--ink)]" href="${esc(g.moodle)}" target="_blank" rel="noopener">${icon("globe")}<span><b>Moodle</b>${gname(g)}</span>${icon("chev","sm muted")}</a>` : `<div class="row">${icon("groups")}<span><b>${gname(g)}</b></span></div>`;
 const BOX = "tw:mb-3 tw:rounded-2xl tw:bg-[var(--card)] tw:p-4 tw:shadow-[var(--shadow)]";
 function top(){   // блок на главной словаря: группа студента и её Moodle
-  const m = mine().sort((a, b) => b.year-a.year), y = yr(), nm = myG()[y], now = m.filter(g => g.year===y), old = m.filter(g => g.year<y), md1 = now.filter(g => g.moodle);
+  if(!GJ && (Object.keys(myG()).length || LS.get("my", []).length)) loadG();
+  const m = mine().sort((a, b) => b.year-a.year), y = yr(), nm = curName(), now = m.filter(g => g.year===y), old = m.filter(g => g.year<y && g.moodle), md1 = now.filter(g => g.moodle);
   let h = md1.length ? `<div class="list tw:mb-3">${md1.map(mdRow).join("")}</div>` : "";
   if(!md1.length && (nm || now.length)){ const g = now[0] || {name:nm, year:y}; h = `<div class="${BOX}"><b>${esc(g.name)}</b><small class="tw:block tw:text-sm tw:text-[var(--muted)]">${esc(what(g))}</small><p class="tw:mt-2 tw:mb-0 tw:text-sm">${tx("Ссылку на Moodle преподаватель ещё не добавил. Она появится здесь сама.","老师还没有添加 Moodle 链接，添加后会自动显示在这里。")}</p></div>`; }
   if(!nm && !now.length && !code()) h = `<div class="${BOX}"><b>${tx("В какой вы группе?","你在哪个班？")}</b><p class="tw:mt-1 tw:mb-3 tw:text-sm tw:text-[var(--muted)]">${tx("Выберите группу, и здесь будет ссылка на ваш курс в Moodle.","选择班级后，这里会显示你的 Moodle 课程链接。")}</p><button class="btn wide" data-sg="pick">${tx("Выбрать группу","选择班级")}</button></div>`;
-  const mc = LS.get("mc"), have = new Set(m.map(g => courseId(g.moodle))), rest = (mc || []).filter(c => !have.has(String(c.id))), la = rest.filter(c => LAC(c.name)), oth = rest.filter(c => !LAC(c.name));
-  if(la.length) h += `<h3>${md1.length ? tx("Прошлые курсы Moodle","往期 Moodle 课程") : tx("Мои курсы Moodle","我的 Moodle 课程")}</h3><div class="list">${la.map(mcRow).join("")}</div>`;
-  if(oth.length) h += `<details class="gext"><summary>${icon("chev","sm")}<span>${tx("Другие мои курсы","我的其他课程")} · ${oth.length}</span></summary><div class="list">${oth.map(mcRow).join("")}</div></details>`;
-  if(!mc) h += `<button class="btn wide ghost tw:mb-3" data-sg="login">${tx("Показать мои курсы Moodle","显示我的 Moodle 课程")}</button>`; else if(canTrack()) h += `<button class="btn wide ghost tw:mb-3" data-sg="login">${tx("Показывать занятия преподавателю","让老师看到我的学习")}</button>`;
-  if(old.length) h += `<details class="gext"><summary>${icon("chev","sm")}<span>${tx("Прошлые годы","往年课程")}</span></summary><div class="list">${old.map(mdRow).join("")}</div></details>`;
+  const mc = LS.get("mc"), have = new Set(m.map(g => courseId(g.moodle))), rest = (mc || []).filter(c => !have.has(String(c.id))), la = rest.filter(c => LAC(c.name));
+  if(la.length || old.length) h += `<h3>${md1.length || !la.length ? tx("Прошлые курсы Moodle","往期 Moodle 课程") : tx("Мои курсы Moodle","我的 Moodle 课程")}</h3><div class="list">${old.map(mdRow).join("")}${la.map(mcRow).join("")}</div>`;
+  // ссылки приходят по группе сами; вход нужен, только если их нет или включён учёт
+  if(canTrack()) h += `<button class="btn wide ghost tw:mb-3" data-sg="login">${tx("Показывать занятия преподавателю","让老师看到我的学习")}</button>`; else if(!mc && !md1.length && !old.length && (nm || !code())) h += `<button class="btn wide ghost tw:mb-3" data-sg="login">${tx("Найти мой курс через Moodle","通过 Moodle 查找我的课程")}</button>`;
   return h;
 }
 /* вход нужен студенту ради ссылок на свои курсы; учёт — отдельная галочка и только там, где учитель его включил */
@@ -61,8 +68,8 @@ const canTrack = () => !(U && U.ok) && !!R.pub && mine().some(g => g.track);
 function bottom(){ if(!code()) return insRow(); return teachRows() + insRow(); }
 function teachRows(){ const row = (k, ic, a, b) => `<button class="gzmtog" data-sg="${k}"><b>${icon(ic,"sm")}</b><span>${a}<small>${b}</small></span>${icon("chev","sm muted")}</button>`;
   return `<h3>Для преподавателя</h3>` + row("groups", "groups", "Группы и ссылки", "Группы из расписания, Moodle, ссылка для студентов") + row("report", "stats", "Отчёт", "Кто и сколько занимался") + SLED.row(); }
-/* строки в настройках */
-function setup(){ const nm = myG()[yr()] || (mine().filter(g => g.year===yr())[0]||{}).name, row = (k, ic, a, b) => `<button class="row" data-sg="${k}">${icon(ic)}<span><b>${a}</b><small>${b}</small></span>${icon("chev","sm muted")}</button>`;
+/* группа и Moodle — в окне аккаунта (человечек слева вверху), есть он или нет */
+function setup(){ const nm = curName(), row = (k, ic, a, b) => `<button class="row" data-sg="${k}">${icon(ic)}<span><b>${a}</b><small>${b}</small></span>${icon("chev","sm muted")}</button>`;
   return `<div class="list">${row("pick", "groups", tx("Моя группа","我的班级"), nm ? esc(nm) : tx("Не выбрана","未选择"))}${U ? row("me", "user", esc(U.name), tx("Вход выполнен","已登录")) : row("login", "user", tx("Мои курсы Moodle","我的 Moodle 课程"), tx("Войти и показать ссылки","登录后显示链接"))}</div>`; }
 const door = () => code() || Z() ? "" : `<p class="tw:mt-8 tw:mb-0 tw:text-center"><button data-sl="enter" class="tw:min-h-11 tw:border-0 tw:bg-transparent tw:px-3 tw:text-sm tw:text-[var(--muted)]">Вход для преподавателя</button></p>`;
 
@@ -70,7 +77,7 @@ const door = () => code() || Z() ? "" : `<p class="tw:mt-8 tw:mb-0 tw:text-cente
 let PQ = {q:"", c:"", f:""};
 const pinf = g => { const d = IX[g.year + "|" + nrm(g.name)] || []; return {c:(/^\s*(\d)/.exec(d[0]||g.name)||[])[1] || "", f:d[2] || (/^\s*\d\s*з/i.test(g.name) ? "заочная" : "очная")}; };
 function pown(){ const y = yr(), m = {}; [...((GJ && GJ.t[TEACH0]) || []).filter(x => x[0]===y && LA(x[2])).map(x => ({year:y, name:x[1]})), ...R.rows.filter(g => !g.hid && g.year===y)].forEach(g => { m[nrm(g.name)] = m[nrm(g.name)] || {year:y, name:g.name}; }); return Object.values(m).sort((a, b) => a.name.localeCompare(b.name, "ru")); }
-function plist(){ if(!GJ && gjP) return `<p class="muted">${SPIN}</p>`; const q = nrm(PQ.q), cur = nrm(myG()[yr()] || ""), hit = g => { const i = pinf(g); return (!PQ.c || i.c===PQ.c) && (!PQ.f || i.f===PQ.f) && (!q || nrm(g.name).includes(q) || nrm((IX[g.year + "|" + nrm(g.name)]||[])[3] || "").includes(q)); };
+function plist(){ if(!GJ && gjP) return `<p class="muted">${SPIN}</p>`; const q = nrm(PQ.q), cur = nrm(curName()), hit = g => { const i = pinf(g); return (!PQ.c || i.c===PQ.c) && (!PQ.f || i.f===PQ.f) && (!q || nrm(g.name).includes(q) || nrm((IX[g.year + "|" + nrm(g.name)]||[])[3] || "").includes(q)); };
   const A = pown(), a = A.filter(hit), keys = new Set(A.map(g => nrm(g.name))), b = q.length>1 && GJ && GJ.year===yr() ? GJ.all.map(x => ({year:GJ.year, name:x[1], fac:GJ.fac[x[2]]})).filter(g => !keys.has(nrm(g.name)) && hit(g)) : [];
   const li = L => `<div class="list">${L.map(g => `<button class="row" data-sg="mygrp" data-name="${esc(g.name)}"><span><b>${esc(g.name)}</b><small>${esc(what(g))}${g.fac ? "<br>" + esc(g.fac) : ""}</small></span>${nrm(g.name)===cur ? icon("check","sm") : ""}</button>`).join("")}</div>`;
   return (a.length ? li(a) : "") + (b.length ? `<h3>${tx("Другие группы университета","大学其他班级")}</h3>${li(b.slice(0, 30))}${b.length>30 ? `<p class="muted">${tx("Показаны не все. Допишите название.","未全部显示，请输入更多字。")}</p>` : ""}` : "") + (!a.length && !b.length ? `<p class="muted">${tx("Не нашли. Введите часть названия из расписания, например «ФК фр».","没有找到。请输入课程表上的部分班级名称，例如“ФК фр”。")}</p>` : !q ? `<p class="muted">${tx("Нет вашей группы? Введите её название в поиске.","没有你的班级？请在上面搜索名称。")}</p>` : ""); }
@@ -104,9 +111,9 @@ async function doLogin(b){
   b.disabled = true; say(tx("Проверяем…","正在验证…"));
   try{ if(LT==="r"){ await enterR(await rLogin(l, p)); return; }
     const t = await mdLogin(l, p); const i = await md(t, "core_webservice_get_site_info", {}), cs = await md(t, "core_enrol_get_users_courses", {userid:i.userid}), ok = !!($("sg_ok") && $("sg_ok").checked);
-    LS.set("mc", cs.map(c => ({id:c.id, name:c.fullname})).sort((a, b) => b.id-a.id)); if(ok || !U || U.src!=="r") U = {id:i.userid, name:i.fullname, login:i.username, ok:ok || !!(U && U.ok && U.id===i.userid), at:Date.now()}; LS.set("user", U);
+    LS.set("mc", cs.filter(c => LAC(c.fullname)).map(c => ({id:c.id, name:c.fullname})).sort((a, b) => b.id-a.id)); if(ok || !U || U.src!=="r") U = {id:i.userid, name:i.fullname, login:i.username, ok:ok || !!(U && U.ok && U.id===i.userid), at:Date.now()}; LS.set("user", U);
     const ids = new Set(cs.map(c => String(c.id))), my = new Set(LS.get("my", [])); R.rows.forEach(g => { if(!g.hid && g.moodle && ids.has(courseId(g.moodle))) my.add(g.id); }); LS.set("my", [...my]);   // группы — по курсам, на которые студент записан
-    pwKeep(l, p); closeSheet(() => { toast(cs.length ? tx("Курсы загружены","课程已加载") : tx("Вы вошли, но курсов в Moodle нет","已登录，但 Moodle 中没有课程")); render(); });
+    pwKeep(l, p); closeSheet(() => { ACC.offer(); toast(LS.get("mc").length ? tx("Курсы загружены","课程已加载") : tx("Вы вошли, но лёгкой атлетики в ваших курсах нет","已登录，但你的课程中没有田径")); render(); });
   }catch(e){ say(typeof e==="string" ? e : "net"); } b.disabled = false; }
 function openMe(){ pushSheet(() => openSheet(`<h2>${esc(U.name)}</h2><p class="muted">${U.src==="r" ? tx("Аккаунт «Расписания»","“课程表”账号") : esc(U.login)}</p><p>${U.ok ? tx("Преподаватель видит ваши занятия. После выхода учёт на этом телефоне прекратится.","老师可以看到你的学习情况。退出后，本手机不再记录。") : tx("Учёт занятий выключен, ничего не записывается.","未开启学习记录。")}</p><div class="btnrow tw:flex-wrap"><button class="btn" data-sg="login">${tx("Обновить мои курсы","更新我的课程")}</button><button class="btn ghost" data-sg="logout">${tx("Выйти","退出")}</button></div>`)); }
 
@@ -146,7 +153,7 @@ async function loadSched(){ const t = teach(); FT = t.id; FOUND = "wait"; redraw
   const f = own ? own.map(x => ({year:x[0], name:x[1], subj:x[2]})) : await sched(t.id); if(FT!==t.id) return; FOUND = f || "err"; redraw(); }
 const tname = () => { const t = teach(); return t.name || ((TI || []).find(x => String(x[0])===t.id) || [])[1] || ""; };
 const same = (g, x) => g.year===x.year && g.subj===x.subj && nrm(g.name)===nrm(x.name);
-const stat = g => g.id ? (g.moodle ? "Moodle есть" : "нет ссылки на Moodle") + (g.track ? " · учёт включён" : "") : "ссылок пока нет";
+const stat = g => g.id ? (g.moodle ? "Moodle есть" : "нет ссылки на Moodle") + (g.track ? " · учёт включён" : "") : mdA(g) ? "Moodle есть" : "нет ссылки на Moodle";
 const grow1 = g => `<button class="row" ${g.id ? `data-sg="one" data-id="${g.id}"` : `data-sg="mk" data-i="${g.i}"`}><span><b>${esc(g.name)}</b><small>${esc(what(g))}<br>${stat(g)}</small></span>${icon("chev","sm muted")}</button>`;
 const LA = s => /л[её]гк\S* атлет/i.test(s);
 function bySubj(L){ const la = s => LA(s) ? 0 : 1, S = [...new Set(L.map(g => g.subj))].sort((a, b) => la(a)-la(b) || a.localeCompare(b, "ru"));   // лёгкая атлетика — первой
@@ -182,20 +189,20 @@ function openTeach(){ TQ = ""; needT();
   pushSheet(() => { openSheet(`<h2>Преподаватель</h2><div class="form"><label>Фамилия<input id="sg_tq" autocomplete="off" value="${esc(TQ)}"></label></div><div id="sg_tl" class="tw:mt-3">${tlist()}</div><p id="sg_m" class="muted"></p>`); }); }
 document.addEventListener("input", e => { if(e.target.id==="sg_pq"){ PQ.q = e.target.value; pdraw(); } else if(e.target.id==="sg_tq"){ TQ = e.target.value; const l = $("sg_tl"); if(l) l.innerHTML = tlist(); } else if(e.target.id==="sg_aq"){ AQ.q = e.target.value; adraw(); } });
 document.addEventListener("change", e => { const k = {sg_af:"fac", sg_av:"lvl"}[e.target.id]; if(k){ AQ[k] = e.target.value; adraw(); } });
-const putG = (g, o={}) => { const x = {...g, ...o}; return call("sl_grp_put", {p_code:code(), p_id:x.id||"", p_name:x.name, p_subj:x.subj, p_tid:x.tid||"", p_year:x.year, p_moodle:x.moodle||"", p_track:!!x.track, p_hid:!!x.hid}); };
+const putG = (g, o={}) => { const x = {...g, ...o}; return call("sl_grp_put", {p_code:code(), p_id:x.id||"", p_name:x.name, p_subj:x.subj, p_tid:x.tid||"", p_year:x.year, p_moodle:x.moodle && x.moodle!==mdA(x) ? x.moodle : "", p_track:!!x.track, p_hid:!!x.hid}); };
 const link = (g, zh) => location.origin + location.pathname + "#g=" + g.id + (LS.get("rc") ? "&k=" + encodeURIComponent(LS.get("rc")) : "") + (zh ? "&zh" : "");
 let SUG = {};
 function openOne(id){ pushSheet(() => { const g = byId(id); if(!g) return openSheet(""); const s = SUG[id];
   openSheet(`<h2>${esc(g.name)}</h2><p>${esc(what(g))}</p><p class="muted">${esc(g.subj)} · ${yl(g.year)}</p>
     <div class="btnrow tw:flex-wrap"><button class="btn" data-sg="copy" data-id="${id}">Ссылка для группы</button><button class="btn ghost" data-sg="copy" data-zh="1" data-id="${id}">Ссылка на китайском</button></div>
-    <div class="form tw:mt-4"><label>Курс в Moodle<input id="sg_u" inputmode="url" autocomplete="off" value="${esc(g.moodle)}" placeholder="${MD}course/view.php?id=…"><small class="muted">Нажмите «Найти в Moodle» или откройте курс в Moodle и скопируйте адрес страницы.</small></label></div>
+    <div class="form tw:mt-4"><label>Курс в Moodle<input id="sg_u" inputmode="url" autocomplete="off" value="${esc(g.moodle)}" placeholder="${MD}course/view.php?id=…"><small class="muted">${g.au ? "Ссылка взята из расписания Герцена. Если она не та, впишите свою." : "Нажмите «Найти в Moodle» или откройте курс в Moodle и скопируйте адрес страницы."}</small></label></div>
     <div class="btnrow tw:flex-wrap"><button class="btn small ghost" data-sg="find" data-id="${id}">Найти в Moodle</button>${g.moodle ? `<a class="btn small ghost" href="${esc(g.moodle)}" target="_blank" rel="noopener">Открыть</a>` : ""}</div>
     ${s==="wait" ? `<p class="muted">${SPIN} Ищем…</p>` : s ? (s.length ? `<p class="tw:mt-3">Нажмите на нужный курс:</p><div class="list">${s.map(c => `<button class="row" data-sg="use" data-u="${c.id}"><span><b>${esc(c.name)}</b><small>${esc(c.who)}</small></span></button>`).join("")}</div>` : `<p class="muted">Похожих курсов не нашли. Скопируйте адрес курса из Moodle.</p>`) : ""}
-    <label class="tw:mt-4 tw:flex tw:min-h-11 tw:items-center tw:gap-2 tw:text-base"><input type="checkbox" id="sg_t" ${g.track ? "checked" : ""} ${R.pub ? "" : "disabled"}><span>Учёт времени</span></label>
-    <p class="muted small">${R.pub ? "Записываются занятия только тех, кто вошёл и сам отметил согласие." : "Сначала создайте спецкод: «Отчёт» внизу словаря."}</p>
+    <label class="tw:mt-4 tw:flex tw:min-h-11 tw:items-center tw:gap-2 tw:text-base"><input type="checkbox" id="sg_t" ${g.track ? "checked" : ""}><span>Учёт времени</span></label>
+    <p class="muted small">Записываются занятия только тех, кто вошёл и сам отметил согласие.</p>
     <div class="btnrow tw:flex-wrap"><button class="btn" data-sg="saveg" data-id="${id}">Сохранить</button><button class="btn ghost" data-sg="hide" data-id="${id}">${g.hid ? "Вернуть в список" : "Убрать из списка"}</button></div><p id="sg_m" role="status" class="muted"></p>`); }); }
 const mdUrl = v => { v = v.trim(); if(!v) return ""; const m = /^(?:https?:\/\/)?moodle\.herzen\.spb\.ru\/course\/view\.php\?(?:[^#]*&)?id=(\d{1,8})/.exec(v); return m ? MD + "course/view.php?id=" + m[1] : null; };
-async function saveG(b){ const g = byId(b.dataset.id), u = mdUrl($("sg_u").value); if(u===null) return say("Нужен адрес курса, например " + MD + "course/view.php?id=12345"); b.disabled = true; const r = await putG(g, {moodle:u, track:$("sg_t").checked}); b.disabled = false; if(r.err) return say(r.err); await pull(); sheetBack(); toast("Сохранено"); }
+async function saveG(b){ const g = byId(b.dataset.id), u = mdUrl($("sg_u").value); if(u===null) return say("Нужен адрес курса, например " + MD + "course/view.php?id=12345"); b.disabled = true; if($("sg_t").checked && !R.pub){ const e = await ensureKey(); if(e){ b.disabled = false; return say(e); } } const r = await putG(g, {moodle:u, track:$("sg_t").checked}); b.disabled = false; if(r.err) return say(r.err); await pull(); sheetBack(); toast("Сохранено"); }
 const W = s => s.toLowerCase().replace(/ё/g, "е").split(/[^a-zа-я0-9]+/).filter(x => x.length>3 && !/^(модуль|основы|теория|методика)$/.test(x));
 async function find(id){ const g = byId(id); if(!TMP){ pushSheet(() => openSheet(`<h2>Вход в Moodle</h2><p>Нужен один раз, чтобы найти ваши курсы. Пароль уходит сразу в Moodle, словарь его не сохраняет.</p>${mdForm(`<div class="btnrow"><button class="btn" data-sg="tlogin" data-id="${id}">Войти и найти</button></div>`)}`)); return; }
   SUG[id] = "wait"; refreshSheet(); const sur = tname().split(" ")[0], w = W(g.subj), gm = /([А-ЯЁа-яё]+)_?\S*?-(\d)/.exec(g.name);
@@ -206,22 +213,15 @@ async function find(id){ const g = byId(id); if(!TMP){ pushSheet(() => openSheet
 async function tLogin(b){ const l = $("sg_l").value.trim(), p = $("sg_p").value; if(!l || !p) return say("Введите логин и пароль"); b.disabled = true; say("Проверяем…"); try{ const t = await mdLogin(l, p), i = await md(t, "core_webservice_get_site_info", {}); TMP = {t, id:i.userid}; pwKeep(l, p); sheetBack(); setTimeout(() => find(b.dataset.id), 150); }catch(e){ b.disabled = false; say(e); } }
 
 /* ---------- отчёт ---------- */
-const ALPHA = "abcdefghjkmnpqrstuvwxyz23456789", normS = s => s.toLowerCase().replace(/[^a-z0-9]/g, "");
-const genS = () => { let s = ""; while(s.length<20){ const x = crypto.getRandomValues(new Uint8Array(1))[0]; if(x < 248) s += ALPHA[x % 31]; } return s.match(/.{5}/g).join("-"); };
+const normS = s => s.toLowerCase().replace(/ё/g, "е").replace(/[^a-zа-я0-9]/g, "");   // как sl_h в базе
 const passKey = async (s, salt) => crypto.subtle.deriveKey({name:"PBKDF2", salt, iterations:600000, hash:"SHA-256"}, await crypto.subtle.importKey("raw", te.encode(normS(s)), "PBKDF2", false, ["deriveKey"]), {name:"AES-GCM", length:256}, false, ["encrypt","decrypt"]);
-let PK = null, NEWS = "", LOG = {}, CUR = null, LB = false, LE = "", F = {g:null, d:30, tab:"st"};
+let PK = null, LOG = {}, CUR = null, LB = false, LE = "", F = {g:null, d:30, tab:"st"};
 const imPriv = s => crypto.subtle.importKey("pkcs8", un(s), EC, false, ["deriveBits"]);
-async function openReport(){ if(!R.pub) await pull(); if(!PK && LS.get("pk")) PK = await imPriv(LS.get("pk")).catch(() => null);
-  if(PK) return repSheet();
-  if(R.pub) return pushSheet(() => openSheet(`<h2>Отчёт</h2><div class="form"><label>Спецкод<input id="sg_s" autocomplete="off" autocapitalize="off" spellcheck="false"></label></div><div class="btnrow"><button class="btn" data-sg="unlock">Открыть</button></div><p id="sg_m" role="status" class="muted"></p>`));
-  NEWS = genS(); pushSheet(() => openSheet(`<h2>Спецкод для отчёта</h2><p>Только с ним можно прочитать отчёт. Запишите код и передайте второму человеку: восстановить его нельзя.</p><p class="tw:my-4 tw:rounded-2xl tw:bg-[var(--card2)] tw:p-4 tw:text-center tw:font-mono tw:text-xl tw:select-all">${NEWS}</p><button class="btn ghost" data-sg="cpnew">Скопировать</button>
-    <div class="form tw:mt-4"><label>Введите код ещё раз, чтобы проверить запись<input id="sg_s" autocomplete="off" autocapitalize="off" spellcheck="false"></label></div><div class="btnrow"><button class="btn" data-sg="mkkey">Готово</button></div><p id="sg_m" role="status" class="muted"></p>`)); }
-async function mkKey(b){ if(normS($("sg_s").value)!==normS(NEWS)) return say("Код не совпал. Проверьте, как вы его записали"); b.disabled = true; say("Создаём…");
-  const k = await crypto.subtle.generateKey(EC, true, ["deriveBits"]), pub = b64(await crypto.subtle.exportKey("raw", k.publicKey)), p8 = await crypto.subtle.exportKey("pkcs8", k.privateKey), salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
-  const r = await call("sl_keys", {p_code:code(), p_pub:pub, p_priv:[salt, iv, await crypto.subtle.encrypt({name:"AES-GCM", iv}, await passKey(NEWS, salt), p8)].map(b64).join(".")}); b.disabled = false; if(r.err){ if(r.err==="have") pull(); return say(r.err); }
-  NEWS = ""; LS.set("pk", b64(p8)); PK = await imPriv(b64(p8)); await pull(); closeSheet(() => openReport()); }
-async function unlock(b){ const v = $("sg_s").value; if(!v.trim()) return; b.disabled = true; say("Проверяем…"); const r = await call("sl_keys", {p_code:code(), p_pub:null, p_priv:null}); b.disabled = false; if(r.err) return say(r.err);
-  try{ const [s, iv, c] = r.priv.split(".").map(un), p = b64(await crypto.subtle.decrypt({name:"AES-GCM", iv}, await passKey(v, s), c)); PK = await imPriv(p); LS.set("pk", p); closeSheet(() => openReport()); }catch(e){ say("Спецкод не подошёл"); } }
+/* ключ отчёта лежит в базе под учительским кодовым словом: ввёл слово — отчёт открыт. Сменили слово в базе — старый ключ им не откроется */
+async function ensureKey(){ if(!R.pub) await pull(); if(R.pub) return ""; const k = await crypto.subtle.generateKey(EC, true, ["deriveBits"]), pub = b64(await crypto.subtle.exportKey("raw", k.publicKey)), p8 = await crypto.subtle.exportKey("pkcs8", k.privateKey), salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const r = await call("sl_keys", {p_code:code(), p_pub:pub, p_priv:[salt, iv, await crypto.subtle.encrypt({name:"AES-GCM", iv}, await passKey(code(), salt), p8)].map(b64).join(".")}); if(r.err && r.err!=="have") return r.err; await pull(); return R.pub ? "" : "net"; }
+async function openReport(b){ b.disabled = true; try{ const e = await ensureKey(); if(e) return toast(err(e)); if(!PK || PK.pub!==R.pub){ const r = await call("sl_keys", {p_code:code(), p_pub:null, p_priv:null}); if(r.err) return toast(err(r.err));
+    const [s, iv, c] = r.priv.split(".").map(un); PK = await imPriv(b64(await crypto.subtle.decrypt({name:"AES-GCM", iv}, await passKey(code(), s), c))); PK.pub = R.pub; } repSheet(); }catch(e){ toast("Отчёт не открылся. Войдите по кодовому слову заново"); } finally{ b.disabled = false; } }
 async function loadLog(){ if(LB) return; LB = true; LE = ""; for(let i = 0; i < 250; i++){ const r = await call("sl_log_get", {p_code:code(), p_up:CUR && CUR.up, p_n:CUR && CUR.n}); if(r.err){ LE = r.err; break; } if(!r.rows.length) break;
     await Promise.all(r.rows.map(async x => { try{ const o = await openFrom(PK, x.blob); if(o.v===1 && o.a && o.g) LOG[x.id] = o; }catch(e){} })); CUR = r.rows[r.rows.length-1]; if(r.rows.length<300) break; } LB = false; redraw(); }
 const min = s => s<60 ? "меньше минуты" : s<3600 ? Math.round(s/60) + " мин" : Math.floor(s/3600) + " ч " + Math.round(s%3600/60) + " мин", dt = t => new Date(t).toLocaleString("ru-RU", {day:"numeric", month:"long", hour:"2-digit", minute:"2-digit"});
@@ -237,7 +237,7 @@ function repSheet(){ const gs = () => R.rows.filter(g => g.track || Object.value
       ${chips("d", [[7,"Неделя"],[30,"Месяц"],[0,"Всё время"]])}${chips("tab", [["st","Студенты"],["tm","Термины"]])}
       ${!L.length ? `<p class="muted">За это время никто не занимался.</p>` : F.tab==="st" ? `<div class="list">${us.map(([id, u]) => `<button class="row" data-sg="stu" data-id="${esc(id)}"><span><b>${esc(u.name)}</b><small>${min(u.t)} · статей: ${u.a.size} · последний заход ${dt(u.e)}</small></span>${icon("chev","sm muted")}</button>`).join("")}</div>`
         : `<p class="muted">Не открывал никто: ${no}</p><div class="list">${T.slice(0, 60).map(([id, x]) => `<button class="row" data-gopen="${esc(id)}"><span><b>${esc(nm(id))}</b><small>студентов: ${x[3].size} · ${min(x[0])}</small></span></button>`).join("")}</div>`}`}
-      <p class="muted small tw:mt-6">Время идёт, только пока словарь на экране и им пользуются. Это не доказывает, что студент читал.</p><button class="btn small ghost" data-sg="lock">Закрыть отчёт на этом телефоне</button></div>`); }); }
+      <p class="muted small tw:mt-6">Время идёт, только пока словарь на экране и им пользуются. Это не доказывает, что студент читал.</p></div>`); }); }
 function openStu(uid){ pushSheet(() => { const L = pick().filter(o => String(o.uid)===uid).sort((a, b) => b.s-a.s); if(!L.length) return openSheet(""); const T = Object.entries(sum(L)).sort((a, b) => b[1][0]-a[1][0]), q = [...new Set([].concat(...L.map(o => o.q||[])))];
   openSheet(`<h2>${esc(L[0].name)}</h2><p class="muted">${L[0].login ? "Moodle, логин " + esc(L[0].login) : "Аккаунт «Расписания»: имя студент вписал сам"}</p><h3>Когда открывали словарь</h3><div class="list">${L.slice(0, 40).map(o => `<div class="row"><span><b>${dt(o.s)}</b><small>${min(o.t)} · статей: ${Object.keys(o.a).length}</small></span></div>`).join("")}</div>
     <h3>Какие статьи</h3><div class="list">${T.slice(0, 80).map(([id, x]) => `<button class="row" data-gopen="${esc(id)}"><span><b>${esc(nm(id))}</b><small>${min(x[0])} · открытий: ${x[1]}${x[2] ? ` · прослушиваний: ${x[2]}` : ""}</small></span></button>`).join("")}</div>${q.length ? `<h3>Что искали</h3><p>${q.slice(0, 60).map(esc).join(", ")}</p>` : ""}`); }); }
@@ -250,9 +250,9 @@ document.addEventListener("click", e => { const b = e.target.closest && e.target
   else if(k==="tset"){ const t = TI.find(x => String(x[0])===id); LS.set("teach", {id, name:t[1]}); sheetBack(); setTimeout(loadSched, 150); }
   else if(k==="copy"){ copyText(link(byId(id), d.zh), b); } else if(k==="find") find(id); else if(k==="tlogin") tLogin(b); else if(k==="use") $("sg_u").value = MD + "course/view.php?id=" + d.u, say("Проверьте и нажмите «Сохранить»");
   else if(k==="saveg") saveG(b); else if(k==="hide"){ const g = byId(id); b.disabled = true; putG(g, {hid:!g.hid}).then(async r => { b.disabled = false; if(r.err) return say(r.err); await pull(); sheetBack(); }); }
-  else if(k==="report") openReport(); else if(k==="cpnew") copyText(NEWS, b); else if(k==="mkkey") mkKey(b); else if(k==="unlock") unlock(b);
-  else if(k==="f"){ F[d.k] = d.k==="d" ? +d.v : d.v; refreshSheet(); } else if(k==="stu") openStu(id); else if(k==="lock"){ LS.del("pk"); PK = null; LOG = {}; CUR = null; closeSheet(); } });
-window.SLG = {group:() => myG()[yr()] || (mine().filter(g => g.year===yr())[0]||{}).name || "", top:() => `<div id="sg_top">${top()}</div>`, bottom, setup, door, start(g){ if(g){ const m = LS.get("my", []); if(!m.includes(g)) LS.set("my", [...m, g]); }
-  const p = pull(); p.then(drain); if(LS.get("my", []).length || myG()[yr()]) loadG();
-  if(!g && !code() && !LS.get("asked") && !myG()[yr()] && !LS.get("my", []).length) Promise.all([p, loadG()]).then(() => { if(LS.get("asked") || $("modal").classList.contains("open") || (history.state||{}).gym) return; LS.set("asked", true); openPick(); }); }};   // первый заход: сразу спрашиваем группу, один раз
+  else if(k==="report") openReport(b);
+  else if(k==="f"){ F[d.k] = d.k==="d" ? +d.v : d.v; refreshSheet(); } else if(k==="stu") openStu(id); });
+window.SLG = {group:curName, top:() => `<div id="sg_top">${top()}</div>`, bottom, setup, door, start(g){ if(g){ const m = LS.get("my", []); if(!m.includes(g)) LS.set("my", [...m, g]); }
+  const p = pull(); p.then(drain); if(LS.get("my", []).length || Object.keys(myG()).length) loadG();
+  if(!g && !code() && !LS.get("asked") && !Object.keys(myG()).length && !LS.get("my", []).length) Promise.all([p, loadG()]).then(() => { if(LS.get("asked") || $("modal").classList.contains("open") || (history.state||{}).gym) return; LS.set("asked", true); openPick(); }); }};   // первый заход: сразу спрашиваем группу, один раз
 })();
