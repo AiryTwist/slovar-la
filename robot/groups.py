@@ -98,9 +98,12 @@ def teacher(tid, year):
         if not subj or "групп" not in info:
             continue
         head, names = re.split(r"\s*групп[аы]:?\s*", info, maxsplit=1)
+        names = re.sub(r"(\d[зо][бм][ _]\S*?-)(\d),(\d)(/\d\d)", r"\1\2\4, \1\3\4", names)   # «ПО_фо-1,2/24» — две группы
         for n in re.split(r",\s*(?=\S*\d)", names):
             lvl = "магистратура" if "(маг" in n else "бакалавриат" if "(бак" in n else ""
             n = re.sub(r",?\s*подгр\.?\s*\d+", "", re.sub(r"\(\s*[а-я]+\.?\s*\)|\*", "", n)).strip(" ,")
+            m = re.match(r"\d[зо]([бм])", n)
+            lvl = lvl or ({"б": "бакалавриат", "м": "магистратура"}[m[1]] if m else "")
             if re.search(r"\d", n):
                 out[(y, n, subj)] = (head, lvl)
     return out

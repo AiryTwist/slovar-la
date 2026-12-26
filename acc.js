@@ -1,4 +1,4 @@
-/* «Словарь ЛА»: необязательный аккаунт — любой логин и пароль. Нужен только затем, чтобы своё (OWN в host.js) не терялось и было на всех устройствах.
+/* «Словарь ЛА»: необязательный аккаунт: логин — имя и фамилия, как в «Расписании», пароль любой. Нужен только затем, чтобы своё (OWN в host.js) не терялось и было на всех устройствах.
    База та же, что у «Расписания» (scripts/vault.sql), номера с приставкой sla: — аккаунты не пересекаются. Данные шифруются на телефоне: на сервер уходят отпечаток пароля и шифр. */
 (function(){
 const tx = (r, z) => Z() ? z : r, te = new TextEncoder(), td = new TextDecoder(), AES = {name:"AES-GCM"};
@@ -6,7 +6,9 @@ const b64 = u => { let s = ""; new Uint8Array(u).forEach(x => s += String.fromCh
 const pb = async (s, salt, n, bits) => new Uint8Array(await crypto.subtle.deriveBits({name:"PBKDF2", salt:te.encode(salt), iterations:n, hash:"SHA-256"}, await crypto.subtle.importKey("raw", te.encode(s), "PBKDF2", false, ["deriveBits"]), bits));
 const key = raw => crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt","decrypt"]);
 const seal = async (k, u) => { const iv = rnd(12); return b64(iv) + "." + b64(await crypto.subtle.encrypt({...AES, iv}, k, u)); }, open1 = async (k, s) => { const [iv, c] = s.split(".").map(un); return new Uint8Array(await crypto.subtle.decrypt({...AES, iv}, k, c)); };
-const norm = s => s.trim().toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " "), idOf = async l => "sla:" + hx(await pb(norm(l), "slovar-acct-v1", 100000, 256));
+const norm = s => s.toLowerCase().replace(/ё/g, "е").replace(/([一-鿿])\s+(?=[一-鿿])/g, "$1").replace(/[^a-zа-я0-9一-鿿]+/g, " ").trim().split(/\s+/).filter(Boolean).sort().join(" ");   // порядок «имя фамилия» не важен
+const norm0 = s => s.trim().toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " "), idOf = async n => "sla:" + hx(await pb(n, "slovar-acct-v1", 100000, 256));   // norm0 — логины первых часов, 26.12.2026
+const uidOf = async id => "a" + hx(new Uint8Array(await crypto.subtle.digest("SHA-256", te.encode("slovar|" + id)))).slice(0, 16);   // в отчёт идёт свой номер, а не номер аккаунта
 const derive = async (pw, salt) => { const u = await pb(pw, salt + "|pw", 200000, 512); return {v:hx(u.slice(0, 32)), k:await key(u.slice(32))}; };
 const me = () => LS.get("acc"), call = async (f, a) => { try{ return await rpc(f, a); }catch(e){ throw "net"; } };
 const NET = () => tx("Нет связи. Проверьте интернет и попробуйте ещё раз","没有网络，请检查后再试"), say = t => { const m = $("ac_m"); if(m) m.textContent = t; };
@@ -29,25 +31,25 @@ document.addEventListener("visibilitychange", () => { if(me()) sync(); }); addEv
 /* host.js зовёт при каждом изменении своего */
 function touch(q, was, now){ if(quiet || !OWN.includes(q)) return; if(me()){ const T = LS.get("accT", {}); T[q] = Math.max(Date.now(), (T[q]||0) + 1); LS.set("accT", T); if(q!=="gymRecent") later(); return; }
   if((q==="gymFav" || q==="myWords") && Array.isArray(now) && now.length > (was||[]).length) offer(); }
-/* предлагаем один раз: после первого избранного, своей записи или входа в Moodle. Открытую статью не перебиваем — ждём, пока её закроют */
+/* предлагаем один раз: после первого избранного, или своей записи. Открытую статью не перебиваем — ждём, пока её закроют */
 let ot = 0; function offer(){ if(me() || LS.get("accAsked")) return; clearTimeout(ot); ot = setTimeout(() => { if(me()) return; if($("modal").classList.contains("open")) return offer(); LS.set("accAsked", true); form("reg", true); }, 900); }
 
-let TAB = "reg", ASK = false;
-function form(tab, ask){ TAB = tab; ASK = !!ask; pushSheet(() => { if(me()) return card(); const reg = TAB==="reg"; openSheet(`<h2>${ASK ? tx("Сохранить ваши записи?","保存你的记录？") : tx("Аккаунт словаря","词典账号")}</h2>
+let TAB = "reg", ASK = false, CB = null;   // CB — что сделать после входа (согласие на учёт)
+function form(tab, ask){ TAB = tab; ASK = ask===true; CB = typeof ask==="function" ? ask : null; pushSheet(() => { if(me()) return card(); const reg = TAB==="reg"; openSheet(`<h2>${ASK ? tx("Сохранить ваши записи?","保存你的记录？") : tx("Аккаунт словаря","词典账号")}</h2>
   <p>${tx("Избранное, свои записи, группа и настройки не пропадут и откроются на любом телефоне. Аккаунт не обязателен.","收藏、自己的记录、班级和设置不会丢失，换手机也能用。账号不是必须的。")}</p>
   <div class="seg">${[["reg", tx("Создать","注册")], ["in", tx("Войти","登录")]].map(([k, n]) => `<button data-acc="tab" data-v="${k}" class="${TAB===k ? "on" : ""}" aria-pressed="${TAB===k}">${n}</button>`).join("")}</div>
-  <form class="form" data-accform novalidate><label>${tx("Логин","用户名")}<input id="ac_l" name="username" type="text" maxlength="60" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" ${reg ? `placeholder="${tx("любой","任意")}"` : ""}></label>
+  <form class="form" data-accform novalidate><label>${tx("Имя и фамилия","姓名")}<input id="ac_l" name="username" type="text" maxlength="60" autocomplete="username" autocapitalize="words" autocorrect="off" spellcheck="false" placeholder="${tx("например, Ван Сяомин","例如：王小明 或 Ван Сяомин")}"></label>
   <label>${tx("Пароль","密码")}<input id="ac_p" name="password" type="password" autocomplete="${reg ? "new-password" : "current-password"}" ${reg ? `placeholder="${tx("любой, от 4 знаков","任意，至少 4 位")}"` : ""}></label>
   ${reg ? `<p class="muted tw:m-0">${tx("Запомните пароль: восстановить его нельзя.","请记住密码，无法找回。")}</p>` : ""}
   <div class="btnrow"><button class="btn" type="submit">${reg ? tx("Создать","注册") : tx("Войти","登录")}</button>${ASK ? `<button class="btn ghost" type="button" data-act="close">${tx("Не сейчас","以后再说")}</button>` : ""}</div><p id="ac_m" role="status" class="muted"></p></form>${ASK ? "" : `<div class="tw:mt-5">${SLG.setup()}</div>`}`); }); }
-async function submit(){ const l = $("ac_l").value.trim(), p = $("ac_p").value, reg = TAB==="reg"; if(norm(l).length<2) return say(tx("Логин: хотя бы 2 знака","用户名至少 2 位")); if(p.length<4) return say(tx("Пароль: хотя бы 4 знака","密码至少 4 位"));
-  say(tx("Секунду…","请稍候…")); try{ const id = await idOf(l); let dk, v, c;
+async function submit(){ const l = $("ac_l").value.trim(), p = $("ac_p").value, reg = TAB==="reg"; if(reg && norm(l).split(" ").length<2 && !/^[一-鿿]{2,}$/.test(norm(l))) return say(tx("Введите имя и фамилию","请输入姓和名")); if(!l) return say(tx("Введите имя и фамилию","请输入姓名")); if(p.length<4) return say(tx("Пароль: хотя бы 4 знака","密码至少 4 位"));
+  say(tx("Секунду…","请稍候…")); try{ let id = await idOf(norm(l)), dk, v, c;
     if(reg){ const salt = b64(rnd(16)), P = await derive(p, salt); c = b64(rnd(32)); dk = rnd(32); v = P.v;
-      if(!await call("v_register", {p_id:id, p_salt:salt, p_vpw:v, p_vcode:c, p_kpw:await seal(P.k, dk), p_kcode:"-", p_blob:await seal(await key(dk), te.encode(JSON.stringify({_c:c}))), p_email:""})) return say(tx("Такой логин уже занят. Придумайте другой","用户名已被使用，请换一个")); }
-    else { const salt = await call("v_salt", {p_id:id}); if(!salt) return say(tx("Такого логина нет. Проверьте или создайте аккаунт","没有这个用户名，请检查或注册")); const P = await derive(p, salt), r = await call("v_load", {p_id:id, p_vpw:P.v}); if(!r.length) return say(tx("Пароль не подошёл","密码不正确")); dk = await open1(P.k, r[0].k_pw); v = P.v; c = JSON.parse(td.decode(await open1(await key(dk), r[0].blob)))._c; }
-    LS.set("acc", {id, login:l, v, dk:b64(dk), c}); LS.del("accS"); LS.del("accT"); LS.set("accAsked", true); LS.set("asked", true);
+      if(!await call("v_register", {p_id:id, p_salt:salt, p_vpw:v, p_vcode:c, p_kpw:await seal(P.k, dk), p_kcode:"-", p_blob:await seal(await key(dk), te.encode(JSON.stringify({_c:c}))), p_email:""})) return say(tx("Такой аккаунт уже есть. Если это вы, войдите. Если нет, добавьте к имени группу, например «Ван Сяомин ПО-3»","该账号已存在。如果是你，请登录；如果不是，请在名字后加上班级，例如“Ван Сяомин ПО-3”")); }
+    else { let salt = await call("v_salt", {p_id:id}); if(!salt) salt = await call("v_salt", {p_id:id = await idOf(norm0(l))}); if(!salt) return say(tx("Такого аккаунта нет. Проверьте имя или создайте аккаунт","没有这个账号，请检查姓名或注册")); const P = await derive(p, salt), r = await call("v_load", {p_id:id, p_vpw:P.v}); if(!r.length) return say(tx("Пароль не подошёл","密码不正确")); dk = await open1(P.k, r[0].k_pw); v = P.v; c = JSON.parse(td.decode(await open1(await key(dk), r[0].blob)))._c; }
+    LS.del("trk"); LS.set("acc", {id, login:l, v, dk:b64(dk), c, u:await uidOf(id)}); LS.del("accS"); LS.del("accT"); LS.set("accAsked", true); LS.set("asked", true);
     try{ if(window.PasswordCredential) navigator.credentials.store(new PasswordCredential({id:l, name:l + tx(" · Словарь"," · 词典"), password:p})).catch(() => {}); }catch(e){}
-    const ok = await sync(), done = () => { toast(!ok ? tx("Вы вошли, записи сохранятся, когда появится сеть","已登录，联网后会保存") : reg ? tx("Аккаунт создан, записи сохранены","账号已创建，记录已保存") : tx("Вы вошли, записи на месте","已登录，记录已恢复")); }; if(ASK) closeSheet(() => { render(); head(); done(); }); else { refreshSheet(); $("sheet").scrollTop = 0; render(); head(); done(); }
+    const ok = await sync(), cb = CB, done = () => { if(cb){ CB = null; cb(); render(); refreshSheet(); return; } toast(!ok ? tx("Вы вошли, записи сохранятся, когда появится сеть","已登录，联网后会保存") : reg ? tx("Аккаунт создан, записи сохранены","账号已创建，记录已保存") : tx("Вы вошли, записи на месте","已登录，记录已恢复")); }; if(ASK) closeSheet(() => { render(); head(); done(); }); else { refreshSheet(); $("sheet").scrollTop = 0; render(); head(); done(); }
   }catch(e){ say(NET()); } }
 let sub = false; document.addEventListener("submit", async e => { if(!e.target.matches("[data-accform]")) return; e.preventDefault(); if(sub) return; sub = true; try{ await (e.target.dataset.accform==="pw" ? pwSave() : submit()); }finally{ sub = false; } });
 /* человечек или своё фото: квадрат 192×192, сохраняется в аккаунте вместе с остальным, то есть зашифрованным */
@@ -69,8 +71,9 @@ async function pwSave(){ const a = me(), o = $("ac_o").value, n = $("ac_n").valu
   try{ const salt = await call("v_salt", {p_id:a.id}); if(!salt || (await derive(o, salt)).v!==a.v) return say(tx("Нынешний пароль не подошёл","当前密码不正确")); const P = await derive(n, salt);
     if(!await call("v_set_password", {p_id:a.id, p_vcode:a.c || "", p_vpw:P.v, p_kpw:await seal(P.k, un(a.dk))})) return say(NET()); LS.set("acc", {...a, v:P.v});
     document.querySelectorAll("[data-accform]").forEach(f => f.remove()); sheetBack(); toast(tx("Пароль изменён. На других устройствах войдите заново","密码已修改，其他设备需重新登录")); }catch(e){ say(NET()); } }
-async function out(){ await sync(); ["acc","accS","accT"].forEach(k => LS.del(k)); closeSheet(() => { render(); head(); }); }
-async function del(b){ if(!b.dataset.sure){ b.dataset.sure = 1; b.textContent = tx("Точно удалить?","确定删除？"); return; } const a = me(); try{ await call("v_delete", {p_id:a.id, p_vpw:a.v}); ["acc","accS","accT"].forEach(k => LS.del(k)); closeSheet(() => { render(); head(); toast(tx("Аккаунт удалён, записи на телефоне остались","账号已删除，本机记录仍保留")); }); }catch(e){ say(NET()); } }
+async function out(){ SLG.flush(); await sync(); ["acc","accS","accT","trk"].forEach(k => LS.del(k)); closeSheet(() => { render(); head(); }); }
+async function del(b){ if(!b.dataset.sure){ b.dataset.sure = 1; b.textContent = tx("Точно удалить?","确定删除？"); return; } const a = me(); try{ await call("v_delete", {p_id:a.id, p_vpw:a.v}); ["acc","accS","accT","trk"].forEach(k => LS.del(k)); closeSheet(() => { render(); head(); toast(tx("Аккаунт удалён, записи на телефоне остались","账号已删除，本机记录仍保留")); }); }catch(e){ say(NET()); } }
 document.addEventListener("click", e => { const b = e.target.closest && e.target.closest("[data-acc]"); if(!b) return; const k = b.dataset.acc; if(k==="open") form("reg"); else if(k==="pw") pwForm(); else if(k==="nopic"){ LS.del("ava"); refreshSheet(); head(); } else if(k==="tab"){ TAB = b.dataset.v; refreshSheet(); } else if(k==="out") out(); else if(k==="del") del(b); });
-window.ACC = {touch, offer, btn, sync, on:() => !!me()};
+{ const a = me(); if(a && !a.u) uidOf(a.id).then(u => LS.set("acc", {...a, u})); }
+window.ACC = {me, form, touch, offer, btn, sync};
 })();
