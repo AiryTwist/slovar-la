@@ -5,6 +5,7 @@ window.SLOVAR_LA = {audio:"../raspisanie/gym-audio/"};   // озвучка ле�
 const PFX = "sla:";   // адрес общий с «Расписанием» — ключи в памяти телефона держим отдельно
 const LS = {get:(k, d=null) => { try{ const s = localStorage.getItem(PFX+k); return s===null ? d : JSON.parse(s); }catch(e){ return d; } },
   set:(k, v) => { try{ localStorage.setItem(PFX+k, JSON.stringify(v)); }catch(e){ toast("Память браузера заполнена"); throw e; } }, del:k => localStorage.removeItem(PFX+k)};
+const HASH0 = location.hash;
 // язык: свой выбор → ссылка с &zh → язык телефона
 if(/[#&]zh(&|$)/.test(location.hash) && !LS.get("lang")) LS.set("lang", "zh");   // запоминаем: адрес после входа очищается
 const LANG0 = LS.get("lang") || (/^zh/i.test(navigator.language||"") ? "zh" : "ru");
@@ -153,6 +154,7 @@ async function gate(){
   let code = ""; GRP = (/[#&]g=([0-9a-f]{12})(?:&|$)/.exec(location.hash)||[])[1] || ""; const m = location.hash.match(/[#&]k=([^&]+)/); if(m){ try{ code = decodeURIComponent(m[1]); }catch(e){} } if(m || GRP){ history.replaceState(null, "", location.pathname + location.search); }
   let chk = null; try{ const r = await fetch("check.bin?v=" + Date.now()); if(r.ok) chk = new Uint8Array(await r.arrayBuffer()); }catch(e){}
   const old = LS.get("key"); if(old) KEY = await imp(unb64(old));
+  { const n = (/[#&]gn=([^&]+)/.exec(HASH0)||[])[1], y = new Date().getFullYear() - (new Date().getMonth() < 7 ? 1 : 0), o = LS.get("myG", {}); if(n && !o[y]) try{ LS.set("myG", {...o, [y]:decodeURIComponent(n)}); }catch(e){} }   // приложение на iPhone: группа пришла вместе с кодом
   if(chk && isSealed(chk)){
     let ok = false; if(KEY) try{ await dec(chk, KEY); ok = true; }catch(e){ KEY = null; }
     if(!ok && code) try{ await tryCode(code, chk); ok = true; }catch(e){}
@@ -196,6 +198,26 @@ function theme(){ const t = LS.get("theme", "auto"), d = t==="dark" || t==="auto
   s.setProperty("--accent", a); s.setProperty("--accent-soft", rgba(a, d ? .18 : .12)); s.setProperty("--accent-ink", contrast(a,"#ffffff")>=contrast(a,"#111111") ? "#ffffff" : "#111111"); s.setProperty("--fz", LS.get("fz", 1));
   document.body.style.fontFamily = FONTS[LS.get("font", "std")] || "";
   document.querySelector('meta[name="theme-color"]').content = d ? "#0e0d14" : "#f5f5f7"; }
+/* значок и установка */
+const APPIC = {green:["Зелёный","绿色"], blue:["Синий","蓝色"], violet:["Фиолетовый","紫色"], rose:["Розовый","玫瑰红"], brick:["Кирпичный","砖红"], graphite:["Графит","石墨灰"]};
+const appic = () => APPIC[LS.get("appIcon")] ? LS.get("appIcon") : "green", UA = navigator.userAgent;
+const PF = /MicroMessenger/i.test(UA) ? "wechat" : /iPhone|iPad|iPod/i.test(UA) || navigator.platform==="MacIntel" && navigator.maxTouchPoints>1 ? "ios" : /Android/i.test(UA) ? "android" : "desktop";
+const isApp = () => matchMedia("(display-mode: standalone)").matches || !!navigator.standalone;
+let DI = null; addEventListener("beforeinstallprompt", e => { e.preventDefault(); DI = e; if($("ins_b")) refreshSheet(); }); addEventListener("appinstalled", () => { DI = null; LS.set("insOff", true); if(READY) render(); });
+function appHead(){ const c = appic(), q = s => document.querySelector(s), m = q('link[rel="manifest"]'); q('link[rel="icon"]').href = `icons/${c}.svg`; q('link[rel="apple-touch-icon"]').href = `icons/${c}-180.png`; q('meta[name="apple-mobile-web-app-title"]').content = Z() ? "田径词典" : "Словарь ЛА";
+  const f = `manifest-${c}-${state.lang}.json`; if(m){ if(m.getAttribute("href")!==f) m.setAttribute("href", f); } else { const l = document.createElement("link"); l.rel = "manifest"; l.href = f; document.head.append(l); } }
+const icons6 = () => { const x = Z() ? 1 : 0; return `<div class="icgrid">${Object.entries(APPIC).map(([k, n]) => `<button data-act="set" data-k="appIcon" data-v='"${k}"' class="${k===appic() ? "on" : ""}" aria-pressed="${k===appic()}"><img alt="" src="icons/${k}.svg"><span>${n[x]}</span></button>`).join("")}</div>`; };
+/* iPhone: у приложения своя память, код и группу из Safari оно не видит. Пока открыто это окно, они стоят в адресе — его iPhone и запоминает (для этого манифест на время убираем) */
+function iosAddr(){ const n = SLG.group(), m = document.querySelector('link[rel="manifest"]'); if(m) m.remove(); history.replaceState(history.state, "", location.pathname + "#k=" + encodeURIComponent(LS.get("rc") || "") + (n ? "&gn=" + encodeURIComponent(n) : "") + (Z() ? "&zh" : "")); }
+const insOl = a => `<ol class="iasteps">${a.map(x => `<li><span>${x}</span></li>`).join("")}</ol>`;
+function install(){ const x = (r, z) => Z() ? z : r, saf = !/CriOS|FxiOS|EdgiOS|YaBrowser|OPiOS/i.test(UA); if(PF==="ios") setTimeout(() => { if(SH[SH.length-1]===install) iosAddr(); }, 0);   // после pushSheet: адрес меняем у шага «окно», закрыли — он снова чистый
+  const how = isApp() ? `<p>${x("Словарь уже установлен.","词典已安装。")}</p>`
+    : PF==="wechat" ? insOl([x("Нажмите «…» вверху справа","点右上角“…”"), x("Выберите «Открыть в браузере»","选择“在浏览器中打开”"), x("Откройте там настройки словаря и нажмите «Установить приложение»","在浏览器里打开词典设置，点“安装应用”")])
+    : PF==="ios" ? insOl([saf ? x("Нажмите «Поделиться» внизу экрана (квадрат со стрелкой вверх)","点屏幕下方的“共享”按钮（带向上箭头的方块）") : x("Нажмите «Поделиться» рядом с адресом сайта","点网址旁边的“共享”按钮"), x("Выберите «На экран „Домой“»","选择“添加到主屏幕”"), x("Нажмите «Добавить»","点“添加”")])
+    : DI ? `<button class="btn wide" id="ins_b" data-act="insgo">${x("Установить","安装")}</button>`
+    : `<span id="ins_b"></span>` + insOl(PF==="android" ? [x("Откройте меню браузера: три точки","打开浏览器菜单（三个点）"), x("Выберите «Установить приложение» или «Добавить на главный экран»","选择“安装应用”或“添加到主屏幕”")] : [x("В Chrome или Edge нажмите значок установки справа в адресной строке","在 Chrome 或 Edge 中，点地址栏右侧的安装图标")]);
+  openSheet(`<div class="iahead"><img src="icons/${appic()}-192.png" alt=""><h2>${x("Словарь на экране телефона","把词典放到手机桌面")}</h2></div><p class="tw:text-center">${x("Открывается одним нажатием, как обычное приложение.","像普通应用一样，点一下就打开。")}</p>${isApp() ? "" : `<h3>${x("Цвет значка","图标颜色")}</h3>${icons6()}`}${how}${isApp() || LS.get("insOff") ? "" : `<button class="btn wide ghost tw:mt-3" data-act="insoff">${x("Больше не предлагать","不再提示")}</button>`}`); }
+const insRow = () => isApp() || LS.get("insOff") ? "" : `<button class="gzmtog" data-act="install"><b><img src="icons/${appic()}.svg" alt="" width="30" height="30"></b><span>${Z() ? "安装到手机" : "Установить на телефон"}<small>${Z() ? "像应用一样打开" : "Будет открываться как приложение"}</small></span>${icon("chev","sm muted")}</button>`;
 theme(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", theme);
 const GEAR = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>';
 function head(){ $("top").innerHTML = `<h1>${Z() ? "田径词典" : "Словарь ЛА"}</h1><button class="lang" data-act="lang" aria-label="${Z() ? "Русский" : "中文"}">${Z() ? "Ру" : "中"}</button>${READY ? `<button class="lang tw:inline-flex tw:items-center tw:justify-center tw:text-[var(--accent)]" data-act="setup" aria-label="${Z() ? "设置" : "Настройки"}">${GEAR}</button>` : ""}`; }
@@ -210,9 +232,10 @@ function setup(){ const x = (r, z) => Z() ? z : r, th = LS.get("theme", "auto"),
     <h3>${x("Шрифт","字体")}</h3>${seg("font", "std", [["std", x("Обычный","普通")], ["serif", x("С засечками","衬线"), FONTS.serif]])}
     <h3>${x("Цвет кнопок","按钮颜色")}</h3><div class="accgrid tw:[&>*]:min-w-0">${[["base", GREEN, x("Изумрудный","翠绿")], ...Object.entries(ACCENTS).filter(([k]) => k!=="teal").map(([k, c]) => [k, c, ACCENT_NAMES[state.lang][k]])].map(([k, c, n]) => `<button data-act="set" data-k="accent" data-v='"${k}"' class="${k===ac ? "on" : ""}" aria-pressed="${k===ac}"><i style="background:${c}"></i><span>${n}</span></button>`).join("")}
       <label class="tw:relative tw:flex tw:flex-col tw:items-center tw:gap-1 tw:py-1 tw:text-[var(--muted)]"><i class="anyc" style="${own ? `background:${ac};box-shadow:0 0 0 3px var(--bg),0 0 0 5px var(--ink)` : ""}"></i><span class="tw:font-semibold">${x("Свой","自定义")}</span><input type="color" id="set_col" value="${accNow()}" aria-label="${x("Свой цвет","自定义颜色")}" class="tw:absolute tw:inset-0 tw:h-full tw:w-full tw:cursor-pointer tw:opacity-0"></label></div>
+    ${isApp() ? "" : `<div class="list tw:mt-6"><button class="row" data-act="install"><img src="icons/${appic()}.svg" alt="" width="30" height="30"><span><b>${x("Установить приложение","安装应用")}</b><small>${x("Можно выбрать цвет значка","可以选择图标颜色")}</small></span>${icon("chev","sm muted")}</button></div>`}
     ${SLG.door()}`); }
 document.addEventListener("change", e => { if(e.target.id==="set_col"){ LS.set("accent", e.target.value); theme(); refreshSheet(); render(); } });
-function render(){ if(!READY) return; head(); $("main").innerHTML = GYM.screen(); }
+function render(){ if(!READY) return; head(); appHead(); $("main").innerHTML = GYM.screen(); }
 function go(){ render(); }
 
 /* ---------- окна и «назад»: как в «Расписании» ---------- */
@@ -320,5 +343,5 @@ const DORD = (() => {
   return {mode, setMode, by, own:key => !!ord()[key], sort, hid, toggle, pin, pinned, up, open, drop, reset, on:f => LIS.push(f), tt};
 })();
 document.addEventListener("click", e => { if(e.target===$("modal")) return closeSheet(); const b = e.target.closest("[data-act]"); if(!b) return; const a = b.dataset.act, v = b.dataset.v;
-  if(a==="close") sheetBack(); else if(a==="setup") pushSheet(setup); else if(a==="set"){ LS.set(b.dataset.k, JSON.parse(v)); theme(); refreshSheet(); render(); } else if(a==="lang"){ state.lang = Z() ? "ru" : "zh"; LS.set("lang", state.lang); theme(); if(READY) render(); else gate(); }
+  if(a==="close") sheetBack(); else if(a==="setup") pushSheet(setup); else if(a==="install") pushSheet(install); else if(a==="insgo"){ const e = DI; DI = null; if(e){ e.prompt(); e.userChoice.then(() => { if($("ins_b")) refreshSheet(); }).catch(() => {}); } } else if(a==="insoff"){ LS.set("insOff", true); closeSheet(() => render()); } else if(a==="set"){ LS.set(b.dataset.k, JSON.parse(v)); theme(); refreshSheet(); render(); } else if(a==="lang"){ state.lang = Z() ? "ru" : "zh"; LS.set("lang", state.lang); theme(); if(READY) render(); else gate(); }
   else if(a==="dordHide") DORD.toggle(v); else if(a==="dordPin") DORD.pin(v); else if(a==="dordReset") DORD.reset(); });

@@ -52,7 +52,7 @@ function top(){   // блок на главной словаря: группа �
 }
 const canLogin = () => !U && !!R.pub && mine().some(g => g.track);   // вход нужен только для учёта: пока учитель его не включил, спрашивать пароль незачем
 /* учителю — всегда один и тот же порядок; студенты этого блока не видят */
-function bottom(){ if(!code()) return ""; const row = (k, ic, a, b) => `<button class="gzmtog" data-sg="${k}"><b>${icon(ic,"sm")}</b><span>${a}<small>${b}</small></span>${icon("chev","sm muted")}</button>`;
+function bottom(){ if(!code()) return insRow(); const row = (k, ic, a, b) => `<button class="gzmtog" data-sg="${k}"><b>${icon(ic,"sm")}</b><span>${a}<small>${b}</small></span>${icon("chev","sm muted")}</button>`;
   return `<h3>Для преподавателя</h3>` + row("groups", "groups", "Группы и ссылки", "Группы из расписания, Moodle, ссылка для студентов") + row("report", "stats", "Отчёт", "Кто и сколько занимался") + SLED.row(); }
 /* строки в настройках */
 function setup(){ const nm = myG()[yr()] || (mine().filter(g => g.year===yr())[0]||{}).name, row = (k, ic, a, b) => `<button class="row" data-sg="${k}">${icon(ic)}<span><b>${a}</b><small>${b}</small></span>${icon("chev","sm muted")}</button>`;
@@ -231,7 +231,7 @@ document.addEventListener("click", e => { const b = e.target.closest && e.target
   else if(k==="saveg") saveG(b); else if(k==="hide"){ const g = byId(id); b.disabled = true; putG(g, {hid:!g.hid}).then(async r => { b.disabled = false; if(r.err) return say(r.err); await pull(); sheetBack(); }); }
   else if(k==="report") openReport(); else if(k==="cpnew") copyText(NEWS, b); else if(k==="mkkey") mkKey(b); else if(k==="unlock") unlock(b);
   else if(k==="f"){ F[d.k] = d.k==="d" ? +d.v : d.v; refreshSheet(); } else if(k==="stu") openStu(id); else if(k==="lock"){ LS.del("pk"); PK = null; LOG = {}; CUR = null; closeSheet(); } });
-window.SLG = {top:() => `<div id="sg_top">${top()}</div>`, bottom, setup, door, start(g){ if(g){ const m = LS.get("my", []); if(!m.includes(g)) LS.set("my", [...m, g]); }
+window.SLG = {group:() => myG()[yr()] || (mine().filter(g => g.year===yr())[0]||{}).name || "", top:() => `<div id="sg_top">${top()}</div>`, bottom, setup, door, start(g){ if(g){ const m = LS.get("my", []); if(!m.includes(g)) LS.set("my", [...m, g]); }
   const p = pull(); p.then(drain); if(LS.get("my", []).length || myG()[yr()]) loadG();
   if(!g && !code() && !LS.get("asked") && !myG()[yr()] && !LS.get("my", []).length) Promise.all([p, loadG()]).then(() => { if(LS.get("asked") || $("modal").classList.contains("open") || (history.state||{}).gym) return; LS.set("asked", true); openPick(); }); }};   // первый заход: сразу спрашиваем группу, один раз
 })();
