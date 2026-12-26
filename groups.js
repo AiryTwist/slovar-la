@@ -46,18 +46,24 @@ function top(){   // блок на главной словаря: группа �
   let h = md1.length ? `<div class="list tw:mb-3">${md1.map(mdRow).join("")}</div>` : "";
   if(!md1.length && (nm || now.length)){ const g = now[0] || {name:nm, year:y}; h = `<div class="${BOX}"><b>${esc(g.name)}</b><small class="tw:block tw:text-sm tw:text-[var(--muted)]">${esc(what(g))}</small><p class="tw:mt-2 tw:mb-0 tw:text-sm">${tx("Ссылку на Moodle преподаватель ещё не добавил. Она появится здесь сама.","老师还没有添加 Moodle 链接，添加后会自动显示在这里。")}</p></div>`; }
   if(!nm && !now.length && !code()) h = `<div class="${BOX}"><b>${tx("В какой вы группе?","你在哪个班？")}</b><p class="tw:mt-1 tw:mb-3 tw:text-sm tw:text-[var(--muted)]">${tx("Выберите группу, и здесь будет ссылка на ваш курс в Moodle.","选择班级后，这里会显示你的 Moodle 课程链接。")}</p><button class="btn wide" data-sg="pick">${tx("Выбрать группу","选择班级")}</button></div>`;
-  if(canLogin()) h += `<button class="btn wide ghost tw:mb-3" data-sg="login">${tx("Войти","登录")}</button>`;
+  const mc = LS.get("mc"), have = new Set(m.map(g => courseId(g.moodle))), rest = (mc || []).filter(c => !have.has(String(c.id))), la = rest.filter(c => LAC(c.name)), oth = rest.filter(c => !LAC(c.name));
+  if(la.length) h += `<h3>${md1.length ? tx("Прошлые курсы Moodle","往期 Moodle 课程") : tx("Мои курсы Moodle","我的 Moodle 课程")}</h3><div class="list">${la.map(mcRow).join("")}</div>`;
+  if(oth.length) h += `<details class="gext"><summary>${icon("chev","sm")}<span>${tx("Другие мои курсы","我的其他课程")} · ${oth.length}</span></summary><div class="list">${oth.map(mcRow).join("")}</div></details>`;
+  if(!mc) h += `<button class="btn wide ghost tw:mb-3" data-sg="login">${tx("Показать мои курсы Moodle","显示我的 Moodle 课程")}</button>`; else if(canTrack()) h += `<button class="btn wide ghost tw:mb-3" data-sg="login">${tx("Показывать занятия преподавателю","让老师看到我的学习")}</button>`;
   if(old.length) h += `<details class="gext"><summary>${icon("chev","sm")}<span>${tx("Прошлые годы","往年课程")}</span></summary><div class="list">${old.map(mdRow).join("")}</div></details>`;
   return h;
 }
-const canLogin = () => !U && !!R.pub && mine().some(g => g.track);   // вход нужен только для учёта: пока учитель его не включил, спрашивать пароль незачем
+/* вход нужен студенту ради ссылок на свои курсы; учёт — отдельная галочка и только там, где учитель его включил */
+const LAC = n => /л[её]гк\S*\s+атлет/i.test(n);
+const mcRow = c => `<a class="row tw:no-underline tw:text-[var(--ink)]" href="${MD}course/view.php?id=${+c.id}" target="_blank" rel="noopener">${icon("globe")}<span><b>${esc(c.name)}</b></span>${icon("chev","sm muted")}</a>`;
+const canTrack = () => !(U && U.ok) && !!R.pub && mine().some(g => g.track);
 /* учителю — всегда один и тот же порядок; студенты этого блока не видят */
 function bottom(){ if(!code()) return insRow(); return teachRows() + insRow(); }
 function teachRows(){ const row = (k, ic, a, b) => `<button class="gzmtog" data-sg="${k}"><b>${icon(ic,"sm")}</b><span>${a}<small>${b}</small></span>${icon("chev","sm muted")}</button>`;
   return `<h3>Для преподавателя</h3>` + row("groups", "groups", "Группы и ссылки", "Группы из расписания, Moodle, ссылка для студентов") + row("report", "stats", "Отчёт", "Кто и сколько занимался") + SLED.row(); }
 /* строки в настройках */
 function setup(){ const nm = myG()[yr()] || (mine().filter(g => g.year===yr())[0]||{}).name, row = (k, ic, a, b) => `<button class="row" data-sg="${k}">${icon(ic)}<span><b>${a}</b><small>${b}</small></span>${icon("chev","sm muted")}</button>`;
-  return `<div class="list">${row("pick", "groups", tx("Моя группа","我的班级"), nm ? esc(nm) : tx("Не выбрана","未选择"))}${U ? row("me", "user", esc(U.name), tx("Вход выполнен","已登录")) : canLogin() ? row("login", "user", tx("Войти","登录"), tx("По желанию: Moodle или «Расписание»","自愿：Moodle 或“课程表”账号")) : ""}</div>`; }
+  return `<div class="list">${row("pick", "groups", tx("Моя группа","我的班级"), nm ? esc(nm) : tx("Не выбрана","未选择"))}${U ? row("me", "user", esc(U.name), tx("Вход выполнен","已登录")) : row("login", "user", tx("Мои курсы Moodle","我的 Moodle 课程"), tx("Войти и показать ссылки","登录后显示链接"))}</div>`; }
 const door = () => code() || Z() ? "" : `<p class="tw:mt-8 tw:mb-0 tw:text-center"><button data-sl="enter" class="tw:min-h-11 tw:border-0 tw:bg-transparent tw:px-3 tw:text-sm tw:text-[var(--muted)]">Вход для преподавателя</button></p>`;
 
 /* выбор группы студентом: сначала группы учителя, по курсу и форме; остальные группы вуза — поиском */
@@ -83,30 +89,30 @@ async function rCheck(id, v){ const r = await call("v_load", {p_id:id, p_vpw:v})
 async function rLogin(name, pw){ const n = name.toLowerCase().replace(/ё/g,"е").replace(/[^a-zа-я0-9一-鿿]+/g," ").trim().split(/\s+/).filter(Boolean).sort().join(" "); let id = "h:" + hx(await pb(n, "raspisanie-acct-v1", 100000, 256)), salt = await call("v_salt", {p_id:id}); if(salt===null) salt = await call("v_salt", {p_id:id = n});
   if(salt && salt.err) throw "net"; if(!salt) throw tx("Такого аккаунта нет. Имя должно быть как в «Расписании»","没有这个账号，姓名要与“课程表”中的一致"); await rCheck(id, hx((await pb(pw, salt + "|pw", 200000, 512)).slice(0, 32))); return {id, name:name.trim()}; }
 const rId = async id => "r" + hx(new Uint8Array(await crypto.subtle.digest("SHA-256", te.encode("slovar|" + id)))).slice(0, 16);   // в отчёт идёт свой номер, а не номер аккаунта
-async function enterR(a){ U = {id:await rId(a.id), name:a.name, login:"", src:"r", at:Date.now()}; LS.set("user", U); document.querySelectorAll("[data-mdform]").forEach(f => f.remove()); closeSheet(() => { toast(tx("Вы вошли","登录成功")); render(); }); }
-const okC = () => { if($("sg_ok").checked) return true; say(tx("Отметьте согласие или закройте окно: словарь работает и без входа","请勾选同意；不登录也可以使用词典")); };
+async function enterR(a){ U = {id:await rId(a.id), name:a.name, login:"", src:"r", ok:true, at:Date.now()}; LS.set("user", U); document.querySelectorAll("[data-mdform]").forEach(f => f.remove()); closeSheet(() => { toast(tx("Вы вошли","登录成功")); render(); }); }
+const okC = () => { if($("sg_ok") && $("sg_ok").checked) return true; say(tx("Этот вход нужен только для учёта: отметьте согласие или закройте окно","这种登录只用于学习记录：请勾选同意，或关闭窗口")); };
 async function oneTap(b){ if(!okC()) return; const a = rAcct(); if(!a) return; b.disabled = true; say(tx("Проверяем…","正在验证…")); try{ await rCheck(a.id, a.v); await enterR(a); }catch(e){ say(e); b.disabled = false; } }
 const rForm = b => `<form class="form" data-mdform novalidate><label>${tx("Фамилия и имя, как в «Расписании»","姓名（与“课程表”中一致）")}<input id="sg_l" name="username" type="text" autocomplete="username" autocapitalize="words" autocorrect="off" spellcheck="false"></label><label>${tx("Пароль от «Расписания»","“课程表”密码")}<input id="sg_p" name="password" type="password" autocomplete="current-password"></label>${b}<p id="sg_m" role="status" class="muted"></p></form>`;
-function openLogin(){ LT = rAcct() ? "r" : "m"; OKC = false; pushSheet(() => { const a = rAcct(), btns = `<div class="btnrow"><button class="btn" type="submit" data-sg="dologin">${tx("Войти","登录")}</button><button class="btn ghost" type="button" data-act="close">${tx("Без входа","不登录")}</button></div>`; openSheet(`<h2>${tx("Вход","登录")}</h2>
-  <p>${tx("Подойдёт любой аккаунт: Moodle или приложение «Расписание». Пароль словарь не сохраняет.","可以用 Moodle 账号，也可以用“课程表”应用的账号。词典不会保存密码。")}</p>
-  <div class="tw:my-3 tw:rounded-2xl tw:bg-[var(--card2)] tw:p-3 tw:text-base tw:leading-6">${tx("После входа преподаватель увидит ваше имя, когда вы открывали словарь, какие статьи смотрели и сколько минут, что слушали и что искали. Записи хранятся зашифрованными около года. Войти можно по желанию: без входа словарь работает так же, и учёта нет.","登录后，老师可以看到你的姓名、打开词典的时间、看了哪些词条、看了多少分钟、听了什么、搜索了什么。记录加密保存约一年。登录是自愿的：不登录也能使用词典，而且不会记录。")}</div>
-  <label class="tw:flex tw:min-h-11 tw:items-center tw:gap-2 tw:text-base"><input type="checkbox" id="sg_ok" ${OKC ? "checked" : ""}><span>${tx("Я согласен на учёт","我同意记录")}</span></label>
-  <div class="seg tw:mt-3">${[["m","Moodle"],["r",tx("«Расписание»","课程表")]].map(([k, n]) => `<button data-sg="lt" data-v="${k}" class="${LT===k ? "on" : ""}" aria-pressed="${LT===k}">${n}</button>`).join("")}</div>
+let CT = false;   // показывать ли в окне входа галочку учёта
+function openLogin(){ CT = canTrack(); LT = CT && LS.get("mc") && rAcct() ? "r" : "m"; OKC = false; pushSheet(() => { const a = rAcct(), btns = `<div class="btnrow"><button class="btn" type="submit" data-sg="dologin">${tx("Войти","登录")}</button><button class="btn ghost" type="button" data-act="close">${tx("Без входа","不登录")}</button></div>`; openSheet(`<h2>${LT==="r" ? tx("Вход","登录") : tx("Мои курсы Moodle","我的 Moodle 课程")}</h2>
+  ${CT ? `<div class="seg tw:mt-3">${[["m","Moodle"],["r",tx("«Расписание»","课程表")]].map(([k, n]) => `<button data-sg="lt" data-v="${k}" class="${LT===k ? "on" : ""}" aria-pressed="${LT===k}">${n}</button>`).join("")}</div>` : ""}
+  <p>${LT==="m" ? tx("Войдите, и на главной появятся ссылки на ваши курсы, нынешние и прошлые. Пароль уходит сразу в Moodle, словарь его не сохраняет.","登录后，首页会显示你现在和以前的课程链接。密码直接发送到 Moodle，词典不会保存。") : tx("Этот вход нужен только для учёта занятий. Ссылки на курсы даёт вход через Moodle.","这种登录只用于学习记录。要显示课程链接，请用 Moodle 登录。")}</p>
+  ${CT ? `<div class="tw:my-3 tw:rounded-2xl tw:bg-[var(--card2)] tw:p-3 tw:text-base tw:leading-6"><label class="tw:flex tw:min-h-11 tw:items-center tw:gap-2 tw:font-semibold"><input type="checkbox" id="sg_ok" ${OKC ? "checked" : ""}><span>${tx("Показывать мои занятия преподавателю","让老师看到我的学习情况")}</span></label>${tx("Преподаватель увидит ваше имя, когда вы открывали словарь, какие статьи смотрели и сколько минут, что слушали и что искали. Записи хранятся зашифрованными около года.","老师可以看到你的姓名、打开词典的时间、看了哪些词条、看了多少分钟、听了什么、搜索了什么。记录加密保存约一年。")} ${LT==="m" ? tx("Без галочки ничего не записывается, а ссылки всё равно появятся.","不勾选就不会记录，课程链接照样显示。") : ""}</div>` : ""}
   ${LT==="m" ? mdForm(btns) : a ? `<button class="btn wide" data-sg="onetap">${tx("Войти как ","以此账号登录：")}${esc(a.name)}</button><p id="sg_m" role="status" class="muted"></p>` : rForm(btns)}`); }); }
 async function doLogin(b){
-  if(!okC()) return; const l = $("sg_l").value.trim(), p = $("sg_p").value; if(!l || !p) return say(tx("Введите логин и пароль","请输入账号和密码"));
+  if(LT==="r" && !okC()) return; const l = $("sg_l").value.trim(), p = $("sg_p").value; if(!l || !p) return say(tx("Введите логин и пароль","请输入账号和密码"));
   b.disabled = true; say(tx("Проверяем…","正在验证…"));
   try{ if(LT==="r"){ await enterR(await rLogin(l, p)); return; }
-    const t = await mdLogin(l, p); const i = await md(t, "core_webservice_get_site_info", {}), cs = await md(t, "core_enrol_get_users_courses", {userid:i.userid}).catch(() => []);
-    U = {id:i.userid, name:i.fullname, login:i.username, at:Date.now()}; LS.set("user", U);
+    const t = await mdLogin(l, p); const i = await md(t, "core_webservice_get_site_info", {}), cs = await md(t, "core_enrol_get_users_courses", {userid:i.userid}), ok = !!($("sg_ok") && $("sg_ok").checked);
+    LS.set("mc", cs.map(c => ({id:c.id, name:c.fullname})).sort((a, b) => b.id-a.id)); if(ok || !U || U.src!=="r") U = {id:i.userid, name:i.fullname, login:i.username, ok:ok || !!(U && U.ok && U.id===i.userid), at:Date.now()}; LS.set("user", U);
     const ids = new Set(cs.map(c => String(c.id))), my = new Set(LS.get("my", [])); R.rows.forEach(g => { if(!g.hid && g.moodle && ids.has(courseId(g.moodle))) my.add(g.id); }); LS.set("my", [...my]);   // группы — по курсам, на которые студент записан
-    pwKeep(l, p); closeSheet(() => { toast(tx("Вы вошли","登录成功")); render(); });
-  }catch(e){ say(e); } b.disabled = false; }
-function openMe(){ pushSheet(() => openSheet(`<h2>${esc(U.name)}</h2><p class="muted">${U.src==="r" ? tx("Аккаунт «Расписания»","“课程表”账号") : esc(U.login)}</p><p>${tx("После выхода учёт на этом телефоне прекратится.","退出后，本手机不再记录。")}</p><div class="btnrow"><button class="btn ghost" data-sg="logout">${tx("Выйти","退出")}</button></div>`)); }
+    pwKeep(l, p); closeSheet(() => { toast(cs.length ? tx("Курсы загружены","课程已加载") : tx("Вы вошли, но курсов в Moodle нет","已登录，但 Moodle 中没有课程")); render(); });
+  }catch(e){ say(typeof e==="string" ? e : "net"); } b.disabled = false; }
+function openMe(){ pushSheet(() => openSheet(`<h2>${esc(U.name)}</h2><p class="muted">${U.src==="r" ? tx("Аккаунт «Расписания»","“课程表”账号") : esc(U.login)}</p><p>${U.ok ? tx("Преподаватель видит ваши занятия. После выхода учёт на этом телефоне прекратится.","老师可以看到你的学习情况。退出后，本手机不再记录。") : tx("Учёт занятий выключен, ничего не записывается.","未开启学习记录。")}</p><div class="btnrow tw:flex-wrap"><button class="btn" data-sg="login">${tx("Обновить мои курсы","更新我的课程")}</button><button class="btn ghost" data-sg="logout">${tx("Выйти","退出")}</button></div>`)); }
 
 /* ---------- учёт времени ---------- */
 let S = null, last = Date.now(), dirty = false, sent = 0, qT = 0; const PUBK = {};
-const tracked = () => { if(!U || !R.pub) return null; const g = mine().filter(x => x.track).sort((a, b) => b.year-a.year)[0]; return g || null; };
+const tracked = () => { if(!U || !U.ok || !R.pub) return null; const g = mine().filter(x => x.track).sort((a, b) => b.year-a.year)[0]; return g || null; };
 ["pointerdown","keydown","scroll","touchmove"].forEach(k => addEventListener(k, () => { last = Date.now(); }, {passive:true, capture:true}));
 const ses = () => { const g = tracked(); if(!g) return S = null; const now = Date.now();
   if(!S || S.g!==g.id || S.uid!==U.id || now - S.e > 30*60e3 || new Date(now).getDate()!==new Date(S.s).getDate()){ if(S && dirty) push(S); S = {v:1, k:hex(16), g:g.id, uid:U.id, name:U.name, login:U.login, s:now, e:now, t:0, a:{}, q:[]}; } return S; };
@@ -185,8 +191,8 @@ function openOne(id){ pushSheet(() => { const g = byId(id); if(!g) return openSh
     <div class="form tw:mt-4"><label>Курс в Moodle<input id="sg_u" inputmode="url" autocomplete="off" value="${esc(g.moodle)}" placeholder="${MD}course/view.php?id=…"><small class="muted">Нажмите «Найти в Moodle» или откройте курс в Moodle и скопируйте адрес страницы.</small></label></div>
     <div class="btnrow tw:flex-wrap"><button class="btn small ghost" data-sg="find" data-id="${id}">Найти в Moodle</button>${g.moodle ? `<a class="btn small ghost" href="${esc(g.moodle)}" target="_blank" rel="noopener">Открыть</a>` : ""}</div>
     ${s==="wait" ? `<p class="muted">${SPIN} Ищем…</p>` : s ? (s.length ? `<p class="tw:mt-3">Нажмите на нужный курс:</p><div class="list">${s.map(c => `<button class="row" data-sg="use" data-u="${c.id}"><span><b>${esc(c.name)}</b><small>${esc(c.who)}</small></span></button>`).join("")}</div>` : `<p class="muted">Похожих курсов не нашли. Скопируйте адрес курса из Moodle.</p>`) : ""}
-    <label class="tw:mt-4 tw:flex tw:min-h-11 tw:items-center tw:gap-2 tw:text-base"><input type="checkbox" id="sg_t" ${g.track ? "checked" : ""} ${R.pub ? "" : "disabled"}><span>Вход и учёт времени</span></label>
-    <p class="muted small">${R.pub ? "Студент увидит, что записывается, и войдёт, только если согласен. Без входа словарь тоже работает." : "Сначала создайте спецкод: «Отчёт» внизу словаря."}</p>
+    <label class="tw:mt-4 tw:flex tw:min-h-11 tw:items-center tw:gap-2 tw:text-base"><input type="checkbox" id="sg_t" ${g.track ? "checked" : ""} ${R.pub ? "" : "disabled"}><span>Учёт времени</span></label>
+    <p class="muted small">${R.pub ? "Записываются занятия только тех, кто вошёл и сам отметил согласие." : "Сначала создайте спецкод: «Отчёт» внизу словаря."}</p>
     <div class="btnrow tw:flex-wrap"><button class="btn" data-sg="saveg" data-id="${id}">Сохранить</button><button class="btn ghost" data-sg="hide" data-id="${id}">${g.hid ? "Вернуть в список" : "Убрать из списка"}</button></div><p id="sg_m" role="status" class="muted"></p>`); }); }
 const mdUrl = v => { v = v.trim(); if(!v) return ""; const m = /^(?:https?:\/\/)?moodle\.herzen\.spb\.ru\/course\/view\.php\?(?:[^#]*&)?id=(\d{1,8})/.exec(v); return m ? MD + "course/view.php?id=" + m[1] : null; };
 async function saveG(b){ const g = byId(b.dataset.id), u = mdUrl($("sg_u").value); if(u===null) return say("Нужен адрес курса, например " + MD + "course/view.php?id=12345"); b.disabled = true; const r = await putG(g, {moodle:u, track:$("sg_t").checked}); b.disabled = false; if(r.err) return say(r.err); await pull(); sheetBack(); toast("Сохранено"); }
@@ -238,8 +244,8 @@ function openStu(uid){ pushSheet(() => { const L = pick().filter(o => String(o.u
 document.addEventListener("change", e => { if(e.target.id==="sg_g"){ F.g = e.target.value; e.target.id = ""; refreshSheet(); } });
 
 document.addEventListener("click", e => { const b = e.target.closest && e.target.closest("[data-sg]"); if(!b) return; const k = b.dataset.sg, id = b.dataset.id, d = b.dataset;
-  if(k==="pick") openPick(); else if(k==="mygrp") choose(d.name); else if(k==="pf"){ PQ[d.k] = PQ[d.k]===d.v ? "" : d.v; refreshSheet(); } else if(k==="login") openLogin(); else if(k==="dologin") doLogin(b); else if(k==="onetap") oneTap(b); else if(k==="lt"){ OKC = $("sg_ok").checked; LT = d.v; ["sg_l","sg_p"].forEach(x => { if($(x)) $(x).value = ""; }); refreshSheet(); } else if(k==="me") openMe();
-  else if(k==="logout"){ flush(); LS.del("user"); U = null; S = null; closeSheet(() => render()); }
+  if(k==="pick") openPick(); else if(k==="mygrp") choose(d.name); else if(k==="pf"){ PQ[d.k] = PQ[d.k]===d.v ? "" : d.v; refreshSheet(); } else if(k==="login") openLogin(); else if(k==="dologin") doLogin(b); else if(k==="onetap") oneTap(b); else if(k==="lt"){ OKC = !!($("sg_ok") && $("sg_ok").checked); LT = d.v; ["sg_l","sg_p"].forEach(x => { if($(x)) $(x).value = ""; }); refreshSheet(); } else if(k==="me") openMe();
+  else if(k==="logout"){ flush(); LS.del("user"); LS.del("mc"); U = null; S = null; closeSheet(() => render()); }
   else if(k==="groups") openGroups(); else if(k==="tchg") openTeach(); else if(k==="again") loadSched(); else if(k==="mk") mkOne(b); else if(k==="allg") openAll(); else if(k==="alpick") openAdd(id); else if(k==="adda") addAny(b); else if(k==="one") openOne(id);
   else if(k==="tset"){ const t = TI.find(x => String(x[0])===id); LS.set("teach", {id, name:t[1]}); sheetBack(); setTimeout(loadSched, 150); }
   else if(k==="copy"){ copyText(link(byId(id), d.zh), b); } else if(k==="find") find(id); else if(k==="tlogin") tLogin(b); else if(k==="use") $("sg_u").value = MD + "course/view.php?id=" + d.u, say("Проверьте и нажмите «Сохранить»");
