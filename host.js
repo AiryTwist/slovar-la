@@ -8,7 +8,7 @@ const LS = {get:(k, d=null) => { try{ const s = localStorage.getItem(PFX+k); ret
   set:(k, v) => { const own = READY && OWN.includes(k), was = own ? LS.get(k) : null; try{ localStorage.setItem(PFX+k, JSON.stringify(v)); }catch(e){ toast("Память браузера заполнена"); throw e; } if(own && JSON.stringify(was)!==JSON.stringify(v)) ACC.touch(k, was, v); },
   del:k => { const had = localStorage.getItem(PFX+k)!==null; localStorage.removeItem(PFX+k); if(READY && had && OWN.includes(k)) ACC.touch(k, null, null); }};
 const HASH0 = location.hash;
-// язык: свой выбор → ссылка с &zh → язык телефона
+// язык: свой выбор → старая ссылка с &zh → вопрос на первом экране (pickLang), ссылка у всех одна
 if(/[#&]zh(&|$)/.test(location.hash) && !LS.get("lang")) LS.set("lang", "zh");   // запоминаем: адрес после входа очищается
 const LANG0 = LS.get("lang") || (/^zh/i.test(navigator.language||"") ? "zh" : "ru");
 const state = {lang:LANG0==="zh" ? "zh" : "ru", screen:"dict"}, DATA = {notify:""};
@@ -152,7 +152,12 @@ async function keyOf(code){ const te = new TextEncoder(), b = await crypto.subtl
 async function sfetch(url){ const r = await fetch(url); if(!r.ok) return {ok:false, status:r.status, json:async () => null}; let u = new Uint8Array(await r.arrayBuffer());
   if(isSealed(u)){ if(!KEY) throw new Error("nokey"); u = await dec(u, KEY); } return {ok:true, status:200, bytes:u, json:async () => JSON.parse(new TextDecoder().decode(u))}; }
 async function tryCode(code, chk){ const raw = await keyOf(code), k = await imp(raw); await dec(chk, k); KEY = k; LS.set("key", b64(raw)); LS.set("rc", code.trim()); }   // rc — код для чтения: он нужен, чтобы учитель мог скопировать ссылку для группы
-async function gate(){
+/* первый заход: язык спрашиваем до всего остального и сразу на двух языках. Не спрашиваем, если уже выбран, если словарь раньше открывали и по ссылкам переустановки и владельца */
+const needLang = () => !LS.get("lang") && !LS.get("key") && !LS.get("asked") && !/[#&](t|ic)=/.test(HASH0);
+const pickLang = () => new Promise(done => { $("top").innerHTML = ""; const row = (v, a) => `<button class="btn wide tw:mt-3 tw:min-h-16 tw:text-xl" data-lang0="${v}" lang="${v}">${a}</button>`;
+  $("main").innerHTML = `<div class="tw:mx-auto tw:max-w-sm tw:pt-16 tw:text-center" id="lang0"><img src="icons/${appic()}-192.png" alt="" width="96" height="96" class="tw:mx-auto tw:mb-5 tw:rounded-3xl"><h1 class="tw:m-0 tw:text-3xl">Словарь ЛА</h1><p lang="zh" class="tw:mt-1 tw:mb-8 tw:text-2xl">田径词典</p><p class="tw:m-0">Выберите язык</p><p lang="zh" class="tw:mt-1 tw:mb-4">请选择语言</p>${row("ru", "Русский")}${row("zh", "中文")}<p class="muted small tw:mt-5 tw:mb-0">Язык можно сменить потом, кнопкой вверху.</p><p lang="zh" class="muted small tw:mt-1">以后可以用上方的按钮切换语言。</p></div>`;
+  $("lang0").onclick = e => { const b = e.target.closest("[data-lang0]"); if(!b) return; state.lang = b.dataset.lang0; LS.set("lang", state.lang); theme(); $("main").innerHTML = ""; head(); done(); }; });
+async function gate(){ if(needLang()) await pickLang();
   let code = ""; GRP = (/[#&]g=([0-9a-f]{12})(?:&|$)/.exec(location.hash)||[])[1] || ""; const m = location.hash.match(/[#&]k=([^&]+)/); if(m){ try{ code = decodeURIComponent(m[1]); }catch(e){} } if(m || GRP || /[#&][dt]=/.test(location.hash)){ history.replaceState(null, "", location.pathname + location.search); }
   let chk = null; try{ const r = await fetch("check.bin?v=" + Date.now()); if(r.ok) chk = new Uint8Array(await r.arrayBuffer()); }catch(e){}
   const old = LS.get("key"); if(old) KEY = await imp(unb64(old));
@@ -225,10 +230,10 @@ function install(){ const x = (r, z) => Z() ? z : r, saf = !/CriOS|FxiOS|EdgiOS|
 const insRow = () => isApp() || LS.get("insOff") ? "" : `<div class="tw:relative tw:mt-4"><button class="gzmtog tw:pr-14" data-act="install"><b><img src="icons/${appic()}.svg" alt="" width="30" height="30"></b><span>${Z() ? "安装到手机" : "Установить на телефон"}<small>${Z() ? "像应用一样打开" : "Будет открываться как приложение"}</small></span></button><button data-act="insoff" aria-label="${Z() ? "关闭" : "Убрать"}" class="tw:absolute tw:right-1 tw:top-1/2 tw:flex tw:h-11 tw:w-11 tw:-translate-y-1/2 tw:items-center tw:justify-center tw:border-0 tw:bg-transparent tw:text-[var(--muted)]">${icon("x","sm")}</button></div>`;
 /* сменить значок у установленного приложения можно только переустановкой: ссылка несёт код, группу и цвет, поэтому после удаления ничего не вводят заново */
 /* своё (избранное, свои термины, порядок, настройки, группа, курсы) едет в самой ссылке: сжато, на сервер не попадает. Коды, вход и пароли не кладём */
-const OWN = ["gymFav","myWords","gymRecent","dictHid","dictOrd","dictPin","dictSort","gymCombo","athlWu","gymGrid","gymSlow","gymStill","gymRep3","gymTmAge","gymWuLen","gymWuWho","accent","font","fz","theme","myG","my","teach","ava","trk","hwS","hwR","myBk","slAcc"];
+const OWN = ["gymFav","myWords","gymRecent","dictHid","dictOrd","dictPin","dictSort","gymCombo","athlWu","gymGrid","gymSlow","gymStill","gymRep3","gymTmAge","gymWuLen","gymWuWho","accent","font","fz","theme","myG","my","teach","ava","trk","hwS","hwR","myBk","slAcc","slNo"];
 const zip = async (u, S) => new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(new S("deflate-raw"))).arrayBuffer());
 let PACK = null;   // null — ещё собираем
-async function pack(){ PACK = null; const o = {}; OWN.forEach(k => { const v = k==="ava" || k==="trk" || k==="slAcc" ? null : LS.get(k); if(v!==null) o[k] = v; }); try{ const u = await zip(new TextEncoder().encode(JSON.stringify(o)), CompressionStream); let s = ""; u.forEach(b => s += String.fromCharCode(b)); PACK = btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }catch(e){ PACK = false; } }
+async function pack(){ PACK = null; const o = {}; OWN.forEach(k => { const v = k==="ava" || k==="trk" || k==="slAcc" || k==="slNo" ? null : LS.get(k); if(v!==null) o[k] = v; }); try{ const u = await zip(new TextEncoder().encode(JSON.stringify(o)), CompressionStream); let s = ""; u.forEach(b => s += String.fromCharCode(b)); PACK = btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }catch(e){ PACK = false; } }
 const merge = (a, b) => { const key = x => x && typeof x==="object" ? x.id || JSON.stringify(x) : x;   // своё и пришедшее — объединяем, ничего не затираем
   return a===null ? b : b===null || b===undefined ? a : Array.isArray(a) && Array.isArray(b) ? [...a, ...b.filter(x => !a.some(y => key(y)===key(x)))] : typeof a==="object" && typeof b==="object" ? {...b, ...a} : a; };
 async function unpack(){ const m = /[#&]d=([\w-]+)/.exec(HASH0); if(!m) return; const id = m[1].length + ":" + m[1].slice(-24); if(LS.get("imp")===id) return;   // приложение на iPhone открывается с этим адресом каждый раз — переносим один раз
