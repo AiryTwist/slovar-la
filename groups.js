@@ -33,16 +33,14 @@ const FORM = {"очная":["очно","全日制"], "заочная":["заоч
 function what(g){   // «1 курс, бакалавриат, очно. Педагогическое образование: физическая культура»; группы нет в списке — читаем само название
   let d = IX[g.year + "|" + nrm(g.name)]; if(!d){ const m = /^\s*(\d)\s*(оз|о|з)\s*([бмса])/i.exec(g.name); if(!m) return ""; d = [m[1] + " курс", {б:"бакалавриат", м:"магистратура", с:"специалитет", а:"аспирантура"}[m[3].toLowerCase()], {о:"очная", з:"заочная", оз:"очно-заочная"}[m[2].toLowerCase()], ""]; }
   const f = FORM[d[2]] || [d[2], d[2]]; return Z() ? [parseInt(d[0]) + "年级", LVL[d[1]] || d[1], f[1]].filter(Boolean).join(" · ") : [d[0], d[1], f[0]].filter(Boolean).join(", ") + (d[3] ? ". " + d[3] : ""); }
-const mdRow = g => g.moodle ? `<a class="row tw:no-underline tw:text-[var(--ink)]" href="${esc(g.moodle)}" target="_blank" rel="noopener">${icon("globe")}<span><b>Moodle</b>${gname(g)}</span>${icon("chev","sm muted")}</a>` : `<div class="row">${icon("groups")}<span><b>${gname(g)}</b></span></div>`;
 const BOX = "tw:mb-3 tw:rounded-2xl tw:bg-[var(--card)] tw:p-4 tw:shadow-[var(--shadow)]";
-function top(){   // блок на главной словаря: группа студента и её Moodle
+function top(){   // над разделами словаря — только ссылка на свой курс; нет группы или ссылки — ничего. Группа меняется в окне «человечка»
   if(!GJ && (Object.keys(myG()).length || LS.get("my", []).length)) loadG();
-  const m = mine().sort((a, b) => b.year-a.year), y = yr(), nm = curName(), now = m.filter(g => g.year===y), old = m.filter(g => g.year<y && g.moodle), md1 = now.filter(g => g.moodle);
-  let h = md1.length ? `<div class="list tw:mb-3">${md1.map(g => mdRow(g) + wRow(g)).join("")}</div>` : "";
-  if(!md1.length && (nm || now.length)){ const g = now[0] || {name:nm, year:y}; h = `<div class="${BOX}"><b>${esc(g.name)}</b><small class="tw:block tw:text-sm tw:text-[var(--muted)]">${esc(what(g))}</small><p class="tw:mt-2 tw:mb-0 tw:text-sm">${tx("Ссылки на Moodle у этой группы пока нет. Она появится здесь сама.","该班级暂时没有 Moodle 链接，有了会自动显示在这里。")}</p></div>`; }
-  if(!nm && !now.length && !code()) h = `<div class="${BOX}"><b>${tx("В какой вы группе?","你在哪个班？")}</b><p class="tw:mt-1 tw:mb-3 tw:text-sm tw:text-[var(--muted)]">${tx("Выберите группу, и здесь будет ссылка на ваш курс в Moodle.","选择班级后，这里会显示你的 Moodle 课程链接。")}</p><button class="btn wide" data-sg="pick">${tx("Выбрать группу","选择班级")}</button></div>`;
-  if(old.length) h += `<h3>${tx("Прошлые курсы Moodle","往期 Moodle 课程")}</h3><div class="list">${old.map(mdRow).join("")}</div>`;
-  if(canTrack()) h += `<button class="btn wide ghost tw:mb-3" data-sg="trk">${tx("Показывать занятия преподавателю","让老师看到我的学习")}</button>`;
+  const m = mine().filter(g => g.moodle).sort((a, b) => b.year-a.year), y = yr(), now = m.filter(g => g.year===y), old = m.filter(g => g.year<y);
+  const go = g => `<a class="row tw:no-underline tw:text-[var(--ink)]" href="${esc(g.moodle)}" target="_blank" rel="noopener">${icon("globe")}<span><b>${tx("Курс в Moodle","Moodle 课程")}</b><small>${esc(g.name)}${g.year<y ? " · " + yl(g.year) : ""}</small></span>${icon("chev","sm muted")}</a>`;
+  let h = now.length ? `<div class="list tw:mb-3">${now.map(g => go(g) + wRow(g)).join("")}</div>` : "";
+  if(old.length) h += fold(`${tx("Прошлые курсы Moodle","往期 Moodle 课程")} · ${old.length}`, `<div class="list tw:mb-3">${old.map(go).join("")}</div>`);
+  if(canTrack() && LS.get("trk")===null) h += `<button class="btn wide ghost tw:mb-3" data-sg="trk">${tx("Показывать занятия преподавателю","让老师看到我的学习")}</button>`;
   return h;
 }
 /* учёт: только если он включён у группы, есть аккаунт словаря и студент согласился */
@@ -50,14 +48,14 @@ const who = () => { const a = window.ACC && ACC.me(); return a && a.u && LS.get(
 const trkOn = () => !!R.pub && mine().some(g => g.track), canTrack = () => !code() && !who() && trkOn();
 function openTrk(){ pushSheet(() => { const on = !!who(); openSheet(`<h2>${on ? tx("Преподаватель видит ваши занятия","老师可以看到你的学习情况") : tx("Показывать занятия преподавателю?","让老师看到你的学习情况？")}</h2>
   <p>${tx("Преподаватель видит ваше имя, когда вы открывали словарь, какие статьи смотрели и сколько минут, что слушали и что искали. Записи хранятся зашифрованными около года.","老师可以看到你的姓名、打开词典的时间、看了哪些词条、看了多少分钟、听了什么、搜索了什么。记录加密保存约一年。")}</p>
-  ${on ? "" : `<p class="muted">${tx("Без вашего согласия ничего не записывается.","未经你同意，不会记录任何内容。")}</p>`}<div class="btnrow tw:flex-wrap">${on ? `<button class="btn ghost" data-sg="trk0">${tx("Больше не показывать","停止显示")}</button>` : `<button class="btn" data-sg="trk1">${tx("Показывать","同意")}</button><button class="btn ghost" data-act="close">${tx("Не показывать","不同意")}</button>`}</div>`); }); }
+  ${on ? "" : `<p class="muted">${tx("Без вашего согласия ничего не записывается.","未经你同意，不会记录任何内容。")}</p>`}<div class="btnrow tw:flex-wrap">${on ? `<button class="btn ghost" data-sg="trk0">${tx("Больше не показывать","停止显示")}</button>` : `<button class="btn" data-sg="trk1">${tx("Показывать","同意")}</button><button class="btn ghost" data-sg="trk0">${tx("Не показывать","不同意")}</button>`}</div>`); }); }
 function trk1(){ const ok = () => { LS.set("trk", true); toast(tx("Преподаватель увидит ваши занятия","老师可以看到你的学习情况了")); }; if(ACC.me()) closeSheet(() => { ok(); render(); }); else ACC.form("reg", ok); }
-/* преподаватель (вошёл по кодовому слову): сверху три вкладки, первой — группы. Студенты этого не видят */
-const mode = () => LS.get("tm") || "g";
+/* преподаватель (вошёл по кодовому слову): сверху три вкладки, открывается всегда словарь, как у студентов. Студенты вкладок не видят */
+let TM = "d"; const mode = () => TM;
 function wrap(h){ if(!code() || (history.state||{}).gym) return h; const m = mode();
-  return `<div class="seg tw:mb-4">${[["g","Группы"],["r","Отчёт"],["d","Словарь"]].map(([k, n]) => `<button data-sg="tm" data-v="${k}" class="${m===k ? "on" : ""}" aria-pressed="${m===k}">${n}</button>`).join("")}</div>` + (m==="d" ? h : `<div id="sg_page">${page()}</div>`); }
+  return `<div class="seg tw:mb-4">${[["d","Словарь"],["g","Группы"],["r","Отчёт"]].map(([k, n]) => `<button data-sg="tm" data-v="${k}" class="${m===k ? "on" : ""}" aria-pressed="${m===k}">${n}</button>`).join("")}</div>` + (m==="d" ? h : `<div id="sg_page">${page()}</div>`); }
 const page = () => mode()==="r" ? repPage() : grpPage();
-function setMode(m, g){ LS.set("tm", m); if(g) F.g = g; if(m==="r") unlock(); else if(m==="g") pull(); render(); scrollTo(0, 0); }
+function setMode(m, g){ TM = m; if(g) F.g = g; if(m==="r") unlock(); else if(m==="g") pull(); render(); scrollTo(0, 0); }
 const bottom = () => (code() ? SLED.row() : "") + insRow();
 /* группа и Moodle — в окне аккаунта (человечек слева вверху), есть он или нет */
 function setup(){ if(code()) return `<div class="list"><button class="row" data-sl="out">${icon("user")}<span><b>Выйти из режима преподавателя</b><small>${esc((LS.get("slMe")||{}).who||"")}</small></span></button></div>`; const nm = curName(), row = (k, ic, a, b) => `<button class="row" data-sg="${k}">${icon(ic)}<span><b>${a}</b><small>${b}</small></span>${icon("chev","sm muted")}</button>`;
@@ -117,7 +115,7 @@ async function loadSched(){ const t = teach(); FT = t.id; FOUND = "wait"; redraw
   const f = own ? own.map(x => ({year:x[0], name:x[1], subj:x[2]})) : await sched(t.id); if(FT!==t.id) return; FOUND = f || "err"; redraw(); }
 const tname = () => { const t = teach(); return t.name || ((TI || []).find(x => String(x[0])===t.id) || [])[1] || ""; };
 const same = (g, x) => g.year===x.year && g.subj===x.subj && nrm(g.name)===nrm(x.name);
-const stat = g => { const w = KW[g.id]; return [g.moodle || mdA(g) || !LA(g.subj) ? "" : "нет ссылки на Moodle", w && w.w ? (w.on ? "слово видят студенты" : "слово скрыто") : LA(g.subj) && g.year===yr() ? "кодовое слово не вписано" : "", g.track ? "учёт включён" : ""].filter(Boolean).join(" · "); };
+const stat = g => { const w = KW[g.id]; return [g.moodle || mdA(g) || !LA(g.subj) ? "" : "нет ссылки на Moodle", w && w.w ? (w.on ? "слово видят студенты" : "слово скрыто") : "", g.track ? "учёт включён" : ""].filter(Boolean).join(" · "); };
 const grow1 = g => `<button class="row" ${g.id ? `data-sg="one" data-id="${g.id}"` : `data-sg="mk" data-i="${g.i}"`}><span><b>${esc(g.name)}</b><small>${[LA(g.subj) ? "" : esc(g.subj), stat(g)].filter(Boolean).join("<br>")}</small></span>${icon("chev","sm muted")}</button>`;
 const LA = s => /л[её]гк\S* атлет/i.test(s);
 /* группы одного курса, формы и направления — одним блоком: у них обычно общий курс Moodle */
