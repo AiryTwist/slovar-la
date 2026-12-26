@@ -56,11 +56,11 @@ function wrap(h){ if(!code()) return h; const bar = SLG.bar ? SLG.bar() : ""; if
   return `<div class="seg tw:mb-4">${[["d","Словарь"],["g","Группы"],["r","Отчёт"]].map(([k, n]) => `<button data-sg="tm" data-v="${k}" class="${m===k ? "on" : ""}" aria-pressed="${m===k}">${n}</button>`).join("")}</div>` + (m==="d" ? h : `<div id="sg_page">${page()}</div>`) + bar; }
 const page = () => mode()==="r" ? repPage() : grpPage();
 function setMode(m){ TM = m; if(m==="r") unlock(); else if(m==="g") pull(); render(); scrollTo(0, 0); }
-const bottom = () => (code() ? SLED.row() : "") + insRow();
+const bottom = () => (code() ? SLED.row() : "") + SLG.books.row() + insRow();
 /* группа и Moodle — в окне аккаунта (человечек слева вверху), есть он или нет */
 function setup(){ if(code()) return `<div class="list"><button class="row" data-sl="out">${icon("user")}<span><b>Выйти из режима преподавателя</b><small>${esc((LS.get("slMe")||{}).who||"")}</small></span></button></div>`; const nm = curName(), row = (k, ic, a, b) => `<button class="row" data-sg="${k}">${icon(ic)}<span><b>${a}</b><small>${b}</small></span>${icon("chev","sm muted")}</button>`;
   return `<div class="list">${row("pick", "groups", tx("Моя группа","我的班级"), nm ? esc(nm) : tx("Не выбрана","未选择"))}${trkOn() ? row("trk", "stats", tx("Занятия для преподавателя","学习情况"), who() ? tx("Преподаватель видит","老师可以看到") : tx("Не показываются","未显示")) : ""}${(W => W.map(g => wRow(g, W.length>1)).join(""))(mine().filter(hasW))}${SLG.tasks ? SLG.tasks.pastRow() : ""}</div>`; }
-const door = () => code() || Z() ? "" : `<button data-sl="enter" class="tw:mt-6 tw:min-h-12 tw:w-full tw:rounded-2xl tw:border-0 tw:bg-[color-mix(in_srgb,var(--ink)_9%,transparent)] tw:px-4 tw:text-center tw:text-base tw:font-semibold tw:text-[var(--muted)]">Для преподавателя</button>`;   // внизу окна аккаунта
+const door = () => code() || Z() && !LS.get("slAcc") ? "" : `<button ${LS.get("slAcc") ? `data-acc="tback"` : `data-sl="enter"`} class="tw:mt-6 tw:min-h-12 tw:w-full tw:rounded-2xl tw:border-0 tw:bg-[color-mix(in_srgb,var(--ink)_9%,transparent)] tw:px-4 tw:text-center tw:text-base tw:font-semibold tw:text-[var(--muted)]">${LS.get("slAcc") ? "Вернуться в режим преподавателя" : "Для преподавателя"}</button>`;   // внизу окна аккаунта
 
 /* выбор группы студентом: сначала группы учителя, по курсу и форме; остальные группы вуза — поиском */
 let PQ = {q:"", c:"", f:""};
@@ -166,7 +166,7 @@ const link = (g, zh) => location.origin + location.pathname + "#g=" + g.id + (LS
    Показано студентам — ключ тот же, что у самого словаря (есть у всех, кто открыл его по ссылке); скрыто — ключ из учительского слова */
 let KW = {}, TK = null; const RAW = {}, kid = g => "kw-" + g.id;
 const kkey = async on => on ? crypto.subtle.importKey("raw", LS.get("key") ? un(LS.get("key")) : await crypto.subtle.digest("SHA-256", te.encode("open")), "AES-GCM", false, ["encrypt","decrypt"]) : (TK && TK.c===code() ? TK : TK = {c:code(), k:await passKey(code(), te.encode("slovar-kw-v1"))}).k;
-async function words(){ if(SLG.tasks) SLG.tasks.load(); let ch = false; for(const g of R.rows){ const v = SLED.aux(kid(g)), t = v ? v.c + v.on : ""; if((RAW[g.id]||"")===t) continue; if(v && !v.on && !code()){ if(KW[g.id]){ delete KW[g.id]; ch = true; } continue; }
+async function words(){ if(SLG.tasks) SLG.tasks.load(); if(SLG.books) SLG.books.load(); if(SLG.layout) SLG.layout.load(); let ch = false; for(const g of R.rows){ const v = SLED.aux(kid(g)), t = v ? v.c + v.on : ""; if((RAW[g.id]||"")===t) continue; if(v && !v.on && !code()){ if(KW[g.id]){ delete KW[g.id]; ch = true; } continue; }
     try{ if(v){ const [iv, c] = v.c.split(".").map(un); KW[g.id] = {on:!!v.on, w:td.decode(await crypto.subtle.decrypt({name:"AES-GCM", iv}, await kkey(v.on), c))}; } else delete KW[g.id]; RAW[g.id] = t; ch = true; }catch(e){} } if(ch) redraw(); }
 async function putW(g, w, on){ const o = KW[g.id] || {w:"", on:false}; if(o.w===w && (!w || o.on===on)) return ""; let v = null; if(w){ const iv = crypto.getRandomValues(new Uint8Array(12)); v = {on, c:[iv, await crypto.subtle.encrypt({name:"AES-GCM", iv}, await kkey(on), te.encode(w))].map(b64).join(".")}; }
   const e = await SLED.auxPut(kid(g), v); if(e) return e; if(v){ KW[g.id] = {w, on}; RAW[g.id] = v.c + v.on; } else { delete KW[g.id]; RAW[g.id] = ""; } return ""; }

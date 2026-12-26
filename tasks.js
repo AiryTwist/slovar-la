@@ -94,5 +94,5 @@ document.addEventListener("click", e => { const b = e.target.closest && e.target
   else if(k==="again"){ const h = find(Q.k); Q = {k:Q.k, L:make(h), i:0, done:false}; testView(); } else if(k==="draft"){ const d = draft(); openE(d); } else if(k==="edit") edit(b.dataset.k); else if(k==="rm"){ grab(); E.ids = E.ids.filter(x => x!==id); keep(); b.closest(".row").remove(); barUp(); document.querySelectorAll(`[data-hw=plus][data-id="${CSS.escape(id)}"]`).forEach(x => { x.outerHTML = plus(id); }); }
   else if(k==="more"){ grab(); more(); } else if(k==="save") save(b); else if(k==="del") del(b); else if(k==="fresh") fresh(X.rows().find(g => g.id===id)); else if(k==="sayo") openSay(id); else if(k==="say") saySave(b); else if(k==="unsay") saySave(b, true); else if(k==="past") pushSheet(() => openSheet(`<h2>${tx("Прошлые подборки","往期学习内容")}</h2><div class="list">${past().map(hrow).join("")}</div>`)); }, true);
 const pastRow = () => past().length ? `<button class="row" data-hw="past">${icon("tasks")}<span><b>${tx("Прошлые подборки","往期学习内容")}</b><small>${past().length}</small></span>${icon("chev","sm muted")}</button>` : "";
-Object.assign(SLG, {plus, btns, bar, tasks:{load, top, card, pastRow, resend, hwOf, day, nT, have}});
+Object.assign(SLG, {plus, btns, bar, tasks:{load, top, card, pastRow, resend, hwOf, day, nT, have, gchecks, picked, byKey}});
 })();

@@ -1115,7 +1115,7 @@ function card(it, extra){
       ${zcOn(it)?`<div class="gaud"><button class="${LS.get("gymSlow",false)?"on":""}" data-gslow>${t.slow}</button></div>`:""}
       ${Zh()?`<div class="gaud"><button class="${LS.get("gymSlow",false)?"on":""}" data-gslow>${t.slow}</button><button class="${LS.get("gymRep3",false)?"on":""}" data-grep3>${t.rep3}</button></div>`:""}
       ${wuRec(it.id) && !/И\. ?п\./.test(it.d) ? `<div class="tw:my-3"><div class="tw:text-sm tw:font-semibold">${tx("Запись в конспект","教案写法")}</div>${recHTML(it.id)}</div>` : ""}${tmCard(it)}${wuTagRow(it)}${wuPlace(it)}
-      <div class="gsrc">${srcLine(it)}</div>
+      ${window.SLG && SLG.srcBtn ? SLG.srcBtn(it, srcLine(it)) : `<div class="gsrc">${srcLine(it)}</div>`}
       ${extra||""}
       <div class="gtools">${window.SLG && SLG.btns ? SLG.btns(it) : ""}${window.SLED ? SLED.btn(it) : ""}${window.SLOVAR_LA ? "" : `<button data-gtocards="${esc(it.id)}">${t.toCards}</button>`}${it.my ? `<button data-myedit="${esc(it.mch+":"+it.mid)}">${MYCH.T().editBtn}</button>` : `<button data-greport="${esc(it.id)}">${t.report}</button><button data-gpin="i:${esc(it.id)}">${DORD.pinned("i:"+it.id) ? tx("Открепить","取消置顶") : tx("Закрепить","置顶")}</button><button data-ghide="${esc(it.id)}">${DORD.hid("i:"+it.id) ? t.showI : t.hideI}</button>`}</div>
     </div></div>`;
@@ -1410,9 +1410,10 @@ const ordCats = ch => DORD.sort("c:"+ch.id, ch.cats.filter(k => CAT[k] && !WUHID
 const ordBtn = (lvl, nh) => `<button class="gordb" data-gord="${lvl}">${TL().ordB}${nh ? TL().ordHid(nh) : ""}</button>`;
 function openOrd(lvl){
   const t = TL(), tp = D.topics.find(x => x.id===G.topic), ch = CHAP[G.ch];
-  if(lvl==="root") return DORD.open("root", t.topicsT, "t", D.topics.map(x => ({id:x.id, name:`${TOPIC_EM[x.id]||"📘"} ${nameOf(x)}`})));
-  if(lvl==="topic" && tp) return DORD.open("t:"+tp.id, tx(tp.name, tp.nz), "c", tp.chapters.filter(c => CHAP[c]).map(c => ({id:c, name:nameOf(CHAP[c])})));
-  if(lvl==="ch" && ch) return DORD.open("c:"+ch.id, tx(ch.name, ch.nz), "k", ch.cats.filter(k => CAT[k] && !WUHID.has(k)).map(k => ({id:k, name:esc(tx(CAT[k].name, CAT[k].nz))})));
+  if(window.SLG && SLG.layout && SLG.layout.on()) return lvl==="root" ? SLG.layout.open("root") : lvl==="topic" ? SLG.layout.open("t:"+tp.id, tp.name) : SLG.layout.open("c:"+ch.id, ch.name);   // преподаватель «Словаря ЛА» настраивает вид студентам
+  if(lvl==="root") return DORD.open("root", t.topicsT, "t", D.topics.filter(x => !DORD.th("t:"+x.id)).map(x => ({id:x.id, name:`${TOPIC_EM[x.id]||"📘"} ${nameOf(x)}`})));
+  if(lvl==="topic" && tp) return DORD.open("t:"+tp.id, tx(tp.name, tp.nz), "c", tp.chapters.filter(c => CHAP[c] && !DORD.th("c:"+c)).map(c => ({id:c, name:nameOf(CHAP[c])})));
+  if(lvl==="ch" && ch) return DORD.open("c:"+ch.id, tx(ch.name, ch.nz), "k", ch.cats.filter(k => CAT[k] && !WUHID.has(k) && !DORD.th("k:"+k)).map(k => ({id:k, name:esc(tx(CAT[k].name, CAT[k].nz))})));
 }
 const TOPIC_EM = {gym:"🤸", dance:"💃", athl:"🏃", games:"⚽", swim:"🏊", rus:"🗣", mych:"📝", zhb:"🀄"};
 // «Зачёты и экзамены» — плитка в «Терминах» для всех, перед «Мои главы»: тренажёры по билетам (открывает tfShow). Не раздел D.topics: терминов и глав в нём нет
@@ -1425,15 +1426,15 @@ function termsView(){
     const live = ordTopics().filter(tp => !DORD.hid("t:"+tp.id)).map(tp => (tp.id==="mych" ? examTile() : "") + `<button class="gtile" data-gtopic="${tp.id}">${FIG["g-tile-"+tp.id] ? `<span class="gill">${fig("g-tile-"+tp.id)}</span>` : `<span class="gem">${TOPIC_EM[tp.id]||"📘"}</span>`}<b>${DORD.pinned("t:"+tp.id) ? PINI : ""}${nameOf(tp)}</b><small>${t.nTerms(countT(tp))} · ${t.nCh(tp.chapters.length)}</small></button>`).join("");
     const soon = t.soonT.filter(([e,n]) => !D.topics.some(tp => tx(tp.name,tp.nz)===n)).map(([e,n]) => `<div class="gtile soon">${(() => { const id = /Плав|游泳/.test(n) ? "swim" : /атлет|田径/.test(n) ? "athl" : ""; return id && FIG["g-tile-"+id] ? `<span class="gill">${fig("g-tile-"+id)}</span>` : `<span class="gem">${e}</span>`; })()}<b>${esc(n)}</b><small>${t.soon}</small></div>`).join("");
     const zt = zmOwner() && !Zh() ? [["me", zmOn(), "中", "Китайский в терминах", "Перевод, пиньинь и озвучка в карточках обычных терминов"], ["sec", zsOn(), "文", "Разделы с китайским", "«Бытовые фразы» и «Русский для учёбы» в списке Словаря"]].map(([k, on, z, n, s]) => `<button class="gzmtog${on?" on":""}" data-gzm="${k}" aria-pressed="${on}"><b lang="zh">${z}</b><span>${n}<small>${s}</small></span><i>${on?"вкл":"выкл"}</i></button>`).join("") : "";
-    if(window.SLOVAR_LA) return SLG.top() + `<div class="gtiles">${live}</div>` + ordBtn("root", D.topics.filter(tp => DORD.hid("t:"+tp.id)).length) + SLG.bottom();   // SLG — группы, вход и отчёт (slovar/groups.js)
-    return (window.SLED ? SLED.top() : "") + `<div class="gtiles">${live}${live.includes('data-gtopic="exam"') ? "" : examTile()}${soon}</div>` + ordBtn("root", D.topics.filter(tp => DORD.hid("t:"+tp.id)).length) + zt + (window.SLED ? SLED.bottom() : "");   // китайский для себя: два переключателя в самом низу, чтобы не мешали
+    if(window.SLOVAR_LA) return SLG.top() + `<div class="gtiles">${live}</div>` + ordBtn("root", D.topics.filter(tp => DORD.hid("t:"+tp.id) && !DORD.th("t:"+tp.id)).length) + SLG.bottom();   // SLG — группы, вход и отчёт (slovar/groups.js)
+    return (window.SLED ? SLED.top() : "") + `<div class="gtiles">${live}${live.includes('data-gtopic="exam"') ? "" : examTile()}${soon}</div>` + ordBtn("root", D.topics.filter(tp => DORD.hid("t:"+tp.id) && !DORD.th("t:"+tp.id)).length) + zt + (window.SLED ? SLED.bottom() : "");   // китайский для себя: два переключателя в самом низу, чтобы не мешали
   }
   if(G.topic==="exam") return crumb() + examView();
   const tp = D.topics.find(x => x.id===G.topic); if(!tp){ G.topic = null; return termsView(); }
   if(!G.ch){
     if(tp.my) return crumb() + MYCH.topicHTML();   // «Мои главы»: список глав и кнопки (mych.js)
     if(tp.chapters.length===1){ G.ch = tp.chapters[0]; return termsView(); }
-    const chs = ordChaps(tp).filter(c => !DORD.hid("c:"+c)), ob = ordBtn("topic", tp.chapters.filter(c => CHAP[c] && DORD.hid("c:"+c)).length);
+    const chs = ordChaps(tp).filter(c => !DORD.hid("c:"+c)), ob = ordBtn("topic", tp.chapters.filter(c => CHAP[c] && DORD.hid("c:"+c) && !DORD.th("c:"+c)).length);
     const byG = DORD.mode && DORD.mode("t:"+tp.id)==="grp" && CHGR[tp.id]; let g0 = null;
     const head = c => { if(!byG) return ""; const k = DORD.pinned("c:"+c) ? -1 : chGrp(c); if(k===g0) return ""; g0 = k; return `<div class="ggh">${k<0 ? tx("Закреплено","已置顶") : byG[k] ? tx(byG[k][0],byG[k][1]) : tx("Другое","其他")}</div>`; };
     return crumb() + chs.map(c => head(c) + `<button class="gchr" data-gch="${c}"><b>${DORD.pinned("c:"+c) ? PINI : ""}${nameOf(CHAP[c])}</b><small>${t.nTerms(countC(CHAP[c]))}</small>${icon("chev","sm muted")}</button>`).join("") + sortBar(tp) + ob + (preTh(tp), offBox(tp.id));
@@ -1449,7 +1450,7 @@ function termsView(){
   const bar = `<div class="gchips gbar"><div class="gstrip">${mcats.map(c => `<button class="${c.id===G.cat?"on":""}" data-gcat="${c.id}">${esc(tx(c.name,c.nz))}</button>`).join("")}</div><button class="gallb${G.open?" on":""}" data-gtoggle>${t.allSec} ${G.open?"▴":"▾"}</button></div>`;
   if(cats.length < 2) {}
   else if(G.open){ h += bar; const b = c => `<button class="${c.id===G.cat?"on":""}" data-gcat="${c.id}">${esc(tx(c.name,c.nz))}<small>${c.wu ? "" : c.id==="rules" ? D.rules.length : c.x ? (BYCAT[c.id]||[]).length : nMain(c.id)}</small></button>`;
-    h += `<div class="gall">${cats.filter(c => !c.x).map(b).join("")}</div>` + (xcats.length ? `<div class="ggh">${t.extraH}</div><div class="gall">${xcats.map(b).join("")}</div>` : "") + (ch.my ? "" : ordBtn("ch", ch.cats.filter(k => DORD.hid("k:"+k)).length)); }
+    h += `<div class="gall">${cats.filter(c => !c.x).map(b).join("")}</div>` + (xcats.length ? `<div class="ggh">${t.extraH}</div><div class="gall">${xcats.map(b).join("")}</div>` : "") + (ch.my ? "" : ordBtn("ch", ch.cats.filter(k => DORD.hid("k:"+k) && !DORD.th("k:"+k)).length)); }
   else h += bar;
   if(G.cat==="rules") return h + rulesView();
   const c = CAT[G.cat]; if(!c) return h;
@@ -1460,14 +1461,14 @@ function termsView(){
   if(c.tip) h += `<div class="gtip"><b>${t.how}</b> ${sth(Zh() ? c.tz||c.tip : c.tip)}</div>`;
   let g = null;
   if(c.x) h += `<div class="gtip">${t.extraCat}</div>`;
-  const all0 = BYCAT[c.id]||[], all = all0.filter(it => !DORD.hid("i:"+it.id)), hidI = all0.filter(it => DORD.hid("i:"+it.id)), ext = c.x ? [] : all.filter(it => it.x && !DORD.pinned("i:"+it.id));
+  const all0 = BYCAT[c.id]||[], all = all0.filter(it => !DORD.hid("i:"+it.id)), hidI = all0.filter(it => DORD.hid("i:"+it.id) && !DORD.th("i:"+it.id)), ext = c.x ? [] : all.filter(it => it.x && !DORD.pinned("i:"+it.id));
   const gc = `grows${grid?" ggrid":""}`; h += `<div class="${gc}">`;
   const pin1 = all.filter(it => DORD.pinned("i:"+it.id)); if(pin1.length) h += `<div class="ggh">${tx("Закреплено","已置顶")}</div>` + pin1.map(rowHTML).join("") + (all.some(it => !it.g) ? `<div class="ggh">${tx("Остальное","其余")}</div>` : "");
   all.filter(it => (c.x || !it.x) && !DORD.pinned("i:"+it.id)).forEach(it => { if(it.g && it.g!==g){ g = it.g; h += `<div class="ggh">${esc(tx(it.g, it.gz||it.g))}</div>`; } h += rowHTML(it); });
   h += `</div>`;
   if(ext.length) h += `<details class="gext"><summary>${icon("chev","sm")}<span>${t.extraSum(ext.length)}</span></summary><div class="${gc}">${ext.map(rowHTML).join("")}</div></details>`;
   if(hidI.length) h += `<details class="gext ghid"><summary>${icon("chev","sm")}<span>${t.hidH(hidI.length)}</span></summary><p class="muted small">${t.hidTip}</p><div class="${gc}">${hidI.map(rowHTML).join("")}</div></details>`;
-  if(!ch.my && window.SLED && SLED.foot) h += SLED.foot(c.id);
+  if(!ch.my && window.SLED && SLED.foot) h += SLED.foot(c.id) + (window.SLG && SLG.layout ? SLG.layout.foot(c.id) : "");
   return h + (ch.my ? "" : isOff(ch.id) ? `<p class="goffok">${t.offDone}</p>` : `<button class="btn wide ghost goff" data-goff="${esc(ch.id)}">${t.offSave}</button>`);
 }
 function mineView(){
@@ -2505,7 +2506,7 @@ function screen(){
   if(G.dplay && !(G.tab==="build" && bmode()==="dance")) dStop();
   h += G.tab==="dict" ? termsView() : G.tab==="build" ? bmSwitch() + (bmode()==="pick" ? "" : bmode()==="none" ? `<div class="gsrc">${t.bmSoon}</div>` : bmode()==="dance" ? danceView() : bmode()==="athl" || bmode()==="games" ? athlView() : cbSwitch() + (G.bsub==="app" ? comboView() : builderView())) : mineView();
   const srcT = G.tab==="build" ? (bmode()==="athl" || bmode()==="games" || bmode()==="none" || bmode()==="pick" ? "" : t.src) : G.tab!=="dict" || !G.topic ? "" : G.topic==="games" ? t.srcGames : G.topic==="athl" ? t.srcAthl : G.topic==="rus" || G.topic==="mych" || G.topic==="exam" ? "" : t.src;   // у игр свои источники; общая подпись — только в разделах гимнастики и танцев
-  h += `${srcT?`<p class="muted small gsrcfoot">${srcT}</p>`:""}</div></div>`;
+  h += `${srcT?`<p class="muted small gsrcfoot">${srcT}</p>${window.SLG && SLG.books ? SLG.books.more() : ""}`:""}</div></div>`;
   setTimeout(stickChips, 0);
   return h;
 }
@@ -2574,7 +2575,7 @@ document.addEventListener("click", e => {
   if(d.gsort!==undefined){ DORD.setMode("t:"+G.topic, d.gsort); return; }
   if(d.gsortr!==undefined){ const k = "t:"+G.topic; DORD.setMode(k, DORD.mode(k), !DORD.rev(k)); return; }
   if(d.gofft!==undefined){ if(d.del!==undefined) dropTopic(d.gofft); else saveTopic(d.gofft); return; }
-  if(d.gpin!==undefined){ const on = DORD.pin(d.gpin); toast(on ? tx("Закреплено сверху","已置顶") : tx("Откреплено","已取消置顶")); return; }
+  if(d.gpin!==undefined){ const on = DORD.pin(d.gpin); toast(on===null ? tx("Закрепил преподаватель","由老师置顶") : on ? tx("Закреплено сверху","已置顶") : tx("Откреплено","已取消置顶")); return; }
   if(d.ghide!==undefined){ const was = DORD.hid("i:"+d.ghide); DORD.toggle("i:"+d.ghide); if(!was) toast(TL().hidOk); return; }
   if(d.gtopic!==undefined) return navTo(d.gtopic, null);
   if(d.gch!==undefined) return navTo(G.topic, d.gch);
@@ -2910,7 +2911,7 @@ function showGo(k){ if(!SHW) return; if(k) SHW.i = (SHW.i + k + SHW.ids.length) 
 document.addEventListener("click", e => { const b = e.target.closest && e.target.closest("[data-gshow],[data-gshn]"); if(!b) return; if(b.dataset.gshow) openShow(b.dataset.gshow, b.dataset.list && b.dataset.list.split(",")); else showGo(+b.dataset.gshn); });
 document.addEventListener("keydown", e => { if(!document.querySelector("#modal.open .gshow")) return; const k = {ArrowRight:1, PageDown:1, ArrowLeft:-1, PageUp:-1}[e.key]; if(k){ e.preventDefault(); showGo(k); } });
 addEventListener("popstate", () => setTimeout(() => { if(document.fullscreenElement && SHW && !document.querySelector("#modal.open .gshow")) document.exitFullscreen().catch(() => {}); }, 60));
-window.GYM = {row:id => ITEM[id] ? (loadFigs(chOf(ITEM[id])), rowHTML(ITEM[id])) : "", pic:id => { const it = ITEM[id]; if(!it || !it.figs.length) return ""; loadFigs(chOf(it)); return FIG[it.figs[0]] ? fig(it.figs[0]) : ""; }, chOf, item:id => ITEM[id], items:() => D ? D.items : [], screen, load, restore, nav:navState, foot:footSvg, randomEx,
+window.GYM = {row:id => ITEM[id] ? (loadFigs(chOf(ITEM[id])), rowHTML(ITEM[id])) : "", pic:id => { const it = ITEM[id]; if(!it || !it.figs.length) return ""; loadFigs(chOf(it)); return FIG[it.figs[0]] ? fig(it.figs[0]) : ""; }, chOf, item:id => ITEM[id], items:() => D ? D.items : [], tree:() => D, screen, load, restore, nav:navState, foot:footSvg, randomEx,
   count:q => { if(!D || !String(q||"").trim()) return null; try{ const a = matches(String(q).trim()); return a.items.length + a.mine.length; }catch(e){ return null; } },   // словарь ещё индексируется — число не показываем   // для общего поиска «Везде» (если словарь ещё не загружен — null)
   tab:k => { G.tab = k; G.q = ""; },
   search:q => { G.tab = "dict"; G.topic = null; G.ch = null; G.q = String(q||""); G.scope = "all"; G.more = 0; if(state.screen==="dict") render(); else go("dict"); },

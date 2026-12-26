@@ -31,7 +31,7 @@ function applyAll(){ if(!H) return false; let n = syncOwn(); H.items().forEach(i
 async function pull(){
   try{ const r = await rpc("sl_list", {p_ver:C.ver||""}); if(r && !r.same && r.items){ C = {ver:r.ver, items:r.items}; try{ LS.set("slEdits", C); }catch(e){} if(applyAll()) H.redraw(); if(window.SLG) SLG.words(); } }catch(e){}   // нет сети — остаются правки, сохранённые на телефоне
 }
-async function feed(){ const m = me(); if(!m) return; try{ const r = await rpc("sl_feed", {p_code:m.code}); if(r.err){ FERR = r.err; if(r.err==="code"){ LS.del("slMe"); FEED = null; } } else { FEED = r.rows.filter(x => !/^(kw|gp)-/.test(x.id)); FERR = ""; } }catch(e){ FERR = "net"; }
+async function feed(){ const m = me(); if(!m) return; try{ const r = await rpc("sl_feed", {p_code:m.code}); if(r.err){ FERR = r.err; if(r.err==="code"){ LS.del("slMe"); FEED = null; if(window.ACC && ACC.tdrop) ACC.tdrop(); } } else { FEED = r.rows.filter(x => !/^(kw|gp|bk|ly)-/.test(x.id)); FERR = ""; } }catch(e){ FERR = "net"; }
   if($("sl_feed")) refreshSheet(); place(); }
 function place(){ const b = document.querySelector("[data-slrow]"); if(!b) return; if(window.SLOVAR_LA){ b.outerHTML = row(); return; } b.remove(); const g = document.querySelector("#gmain .gtiles"); if(!g) return; if(nNew()) g.insertAdjacentHTML("beforebegin", row()); else g.parentElement.lastElementChild.insertAdjacentHTML("afterend", row()); }   // есть непроверенные — плашка над разделами, нет — внизу
 function attach(h){ H = h; pull(); feed(); }
@@ -47,14 +47,14 @@ const call = async (fn, a) => { try{ return await rpc(fn, a); }catch(e){ return 
 /* ---------- вход по коду ---------- */
 function openLogin(){
   const m = me() || {};
-  pushSheet(() => openSheet(`<h2>${window.SLOVAR_LA ? "Для преподавателя" : "Правка словаря"}</h2><p class="muted">${window.SLOVAR_LA ? "Введите кодовое слово. Появятся группы, отчёт и кнопка «Изменить» у каждой статьи." : "Введите код: появится кнопка «Изменить» у каждой статьи."}</p>
+  pushSheet(() => openSheet(`<h2>${window.SLOVAR_LA ? "Для преподавателя" : "Правка словаря"}</h2><p class="muted">${window.SLOVAR_LA ? "Введите кодовое слово. Появятся группы, отчёт и кнопка «Изменить» у каждой статьи." + (window.ACC && ACC.me() ? " Аккаунт запомнит его, второй раз вводить не придётся." : "") : "Введите код: появится кнопка «Изменить» у каждой статьи."}</p>
     <div class="form"><label>${window.SLOVAR_LA ? "Кодовое слово" : "Код"}<input id="sl_code" autocomplete="off" autocapitalize="off" spellcheck="false"></label><label>Как подписывать ваши правки<input id="sl_who" maxlength="40" value="${esc(m.who||(window.ACC && ACC.me()||{}).login||"")}" placeholder="Имя"></label></div>
     <div class="btnrow"><button class="btn" data-sl="login">Войти</button></div><p id="sl_m" role="status" class="muted"></p>`));
 }
 async function login(b){
   const code = $("sl_code").value.trim(), who = $("sl_who").value.trim(); if(!code) return say("sl_m", "Введите код"); if(!who) return say("sl_m", "Напишите имя");
   b.disabled = true; const r = await call("sl_check", {p_code:code}); b.disabled = false; if(!r.ok) return say("sl_m", r.err || "net");
-  LS.set("slMe", {code, who}); closeSheet(() => { toast(window.SLOVAR_LA ? "Включён режим преподавателя" : "Готово: теперь можно менять статьи"); render(); }); feed();
+  LS.set("slMe", {code, who}); if(window.ACC && ACC.tkeep) ACC.tkeep(); closeSheet(() => { toast(window.SLOVAR_LA ? "Включён режим преподавателя" : "Готово: теперь можно менять статьи"); render(); }); feed();
 }
 
 /* ---------- окно правки ---------- */
@@ -158,10 +158,11 @@ document.addEventListener("click", e => { const b = e.target.closest && e.target
   if(k==="enter") openLogin(); else if(k==="login") login(b); else if(k==="edit") openEdit(b.dataset.id); else if(k==="save") save(b); else if(k==="acc") accent(); else if(k==="new") openNew(b.dataset.c); else if(k==="hist") openHist(b.dataset.id); else if(k==="off") setOff(b);
   else if(k==="orig"){ if(busy) return; busy = true; (id => send(id, H.item(id).off ? {off:1} : null, "sl_m"))(b.closest("[data-sledit]").dataset.sledit).then(ok => { busy = false; if(ok){ sheetBack(); toast("Вернули исходный текст"); setTimeout(() => H.redraw(), 80); } }); }
   else if(k==="feed") openFeed(); else if(k==="one") openOne(+b.dataset.n); else if(k==="mark") mark(b); else if(k==="undo") undo(b);
-  else if(k==="out"){ LS.del("slMe"); FEED = null; closeSheet(() => render()); } });
+  else if(k==="out"){ if(window.ACC && ACC.tout) ACC.tout(); LS.del("slMe"); FEED = null; closeSheet(() => render()); } });
 /* кодовые слова групп «Словаря ЛА» лежат в той же таблице под номерами kw-…: статьями они не являются, в журнал не попадают (slovar/groups.js) */
 const aux = id => (C.items[id]||{}).v || null;
 async function auxPut(id, v){ const m = me(); let r; for(let i = 0; i < 2; i++){ r = await call("sl_put", {p_code:m.code, p_who:m.who, p_id:id, p_prev:(C.items[id]||{}).n || 0, p_v:v, p_was:null}); if(r.err!=="conflict") break; C.ver = ""; await pull(); } if(r.err) return r.err;
   C.items[id] = {n:r.n, v}; C.ver = ""; try{ LS.set("slEdits", C); }catch(e){} call("sl_mark", {p_code:m.code, p_n:r.n, p_st:"ok"}); return ""; }
-window.SLED = {aux, auxPut, patch, attach, foot, btn, top, bottom, row};
+const auxIds = p => Object.keys(C.items).filter(id => id.startsWith(p));
+window.SLED = {aux, auxIds, feed, login:openLogin, auxPut, patch, attach, foot, btn, top, bottom, row};
 })();

@@ -153,7 +153,7 @@ async function sfetch(url){ const r = await fetch(url); if(!r.ok) return {ok:fal
   if(isSealed(u)){ if(!KEY) throw new Error("nokey"); u = await dec(u, KEY); } return {ok:true, status:200, bytes:u, json:async () => JSON.parse(new TextDecoder().decode(u))}; }
 async function tryCode(code, chk){ const raw = await keyOf(code), k = await imp(raw); await dec(chk, k); KEY = k; LS.set("key", b64(raw)); LS.set("rc", code.trim()); }   // rc — код для чтения: он нужен, чтобы учитель мог скопировать ссылку для группы
 async function gate(){
-  let code = ""; GRP = (/[#&]g=([0-9a-f]{12})(?:&|$)/.exec(location.hash)||[])[1] || ""; const m = location.hash.match(/[#&]k=([^&]+)/); if(m){ try{ code = decodeURIComponent(m[1]); }catch(e){} } if(m || GRP || /[#&]d=/.test(location.hash)){ history.replaceState(null, "", location.pathname + location.search); }
+  let code = ""; GRP = (/[#&]g=([0-9a-f]{12})(?:&|$)/.exec(location.hash)||[])[1] || ""; const m = location.hash.match(/[#&]k=([^&]+)/); if(m){ try{ code = decodeURIComponent(m[1]); }catch(e){} } if(m || GRP || /[#&][dt]=/.test(location.hash)){ history.replaceState(null, "", location.pathname + location.search); }
   let chk = null; try{ const r = await fetch("check.bin?v=" + Date.now()); if(r.ok) chk = new Uint8Array(await r.arrayBuffer()); }catch(e){}
   const old = LS.get("key"); if(old) KEY = await imp(unb64(old));
   { const n = (/[#&]gn=([^&]+)/.exec(HASH0)||[])[1], y = new Date().getFullYear() - (new Date().getMonth() < 7 ? 1 : 0), o = LS.get("myG", {}); if(n && !o[y]) try{ LS.set("myG", {...o, [y]:decodeURIComponent(n)}); }catch(e){} }   // приложение на iPhone: группа пришла вместе с кодом
@@ -170,7 +170,7 @@ function ask(chk){ head(); $("main").innerHTML = `<div class="form tw:mt-6"><p c
   const go1 = async () => { const v = $("g_c").value; if(!v.trim()) return; try{ await tryCode(v, chk); start(); }catch(e){ $("g_m").textContent = Z() ? "访问码不正确" : "Код не подошёл"; } };
   $("g_ok").onclick = go1; $("g_c").onkeydown = e => { if(e.key==="Enter") go1(); }; }
 let GRP = "", INS = false;
-function start(){ READY = true; if(!history.state || !history.state.screen) history.replaceState({screen:"dict"}, ""); SLG.start(GRP); render(); ACC.sync(); if(INS){ INS = false; pushSheet(install); }
+function start(){ READY = true; if(!history.state || !history.state.screen) history.replaceState({screen:"dict"}, ""); SLG.start(GRP); ACC.tin(); render(); ACC.sync(); ACC.invite(); if(INS){ INS = false; pushSheet(install); }
   sfetch("gym/notify.json").then(r => r.json()).then(x => { if(x) DATA.notify = x.t; }).catch(() => {});
   if("serviceWorker" in navigator && location.protocol==="https:") navigator.serviceWorker.register("sw.js").catch(() => {}); }
 
@@ -225,15 +225,15 @@ function install(){ const x = (r, z) => Z() ? z : r, saf = !/CriOS|FxiOS|EdgiOS|
 const insRow = () => isApp() || LS.get("insOff") ? "" : `<div class="tw:relative tw:mt-4"><button class="gzmtog tw:pr-14" data-act="install"><b><img src="icons/${appic()}.svg" alt="" width="30" height="30"></b><span>${Z() ? "安装到手机" : "Установить на телефон"}<small>${Z() ? "像应用一样打开" : "Будет открываться как приложение"}</small></span></button><button data-act="insoff" aria-label="${Z() ? "关闭" : "Убрать"}" class="tw:absolute tw:right-1 tw:top-1/2 tw:flex tw:h-11 tw:w-11 tw:-translate-y-1/2 tw:items-center tw:justify-center tw:border-0 tw:bg-transparent tw:text-[var(--muted)]">${icon("x","sm")}</button></div>`;
 /* сменить значок у установленного приложения можно только переустановкой: ссылка несёт код, группу и цвет, поэтому после удаления ничего не вводят заново */
 /* своё (избранное, свои термины, порядок, настройки, группа, курсы) едет в самой ссылке: сжато, на сервер не попадает. Коды, вход и пароли не кладём */
-const OWN = ["gymFav","myWords","gymRecent","dictHid","dictOrd","dictPin","dictSort","gymCombo","athlWu","gymGrid","gymSlow","gymStill","gymRep3","gymTmAge","gymWuLen","gymWuWho","accent","font","fz","theme","myG","my","teach","ava","trk","hwS","hwR"];
+const OWN = ["gymFav","myWords","gymRecent","dictHid","dictOrd","dictPin","dictSort","gymCombo","athlWu","gymGrid","gymSlow","gymStill","gymRep3","gymTmAge","gymWuLen","gymWuWho","accent","font","fz","theme","myG","my","teach","ava","trk","hwS","hwR","myBk","slAcc"];
 const zip = async (u, S) => new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(new S("deflate-raw"))).arrayBuffer());
 let PACK = null;   // null — ещё собираем
-async function pack(){ PACK = null; const o = {}; OWN.forEach(k => { const v = k==="ava" || k==="trk" ? null : LS.get(k); if(v!==null) o[k] = v; }); try{ const u = await zip(new TextEncoder().encode(JSON.stringify(o)), CompressionStream); let s = ""; u.forEach(b => s += String.fromCharCode(b)); PACK = btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }catch(e){ PACK = false; } }
+async function pack(){ PACK = null; const o = {}; OWN.forEach(k => { const v = k==="ava" || k==="trk" || k==="slAcc" ? null : LS.get(k); if(v!==null) o[k] = v; }); try{ const u = await zip(new TextEncoder().encode(JSON.stringify(o)), CompressionStream); let s = ""; u.forEach(b => s += String.fromCharCode(b)); PACK = btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }catch(e){ PACK = false; } }
 const merge = (a, b) => { const key = x => x && typeof x==="object" ? x.id || JSON.stringify(x) : x;   // своё и пришедшее — объединяем, ничего не затираем
   return a===null ? b : b===null || b===undefined ? a : Array.isArray(a) && Array.isArray(b) ? [...a, ...b.filter(x => !a.some(y => key(y)===key(x)))] : typeof a==="object" && typeof b==="object" ? {...b, ...a} : a; };
 async function unpack(){ const m = /[#&]d=([\w-]+)/.exec(HASH0); if(!m) return; const id = m[1].length + ":" + m[1].slice(-24); if(LS.get("imp")===id) return;   // приложение на iPhone открывается с этим адресом каждый раз — переносим один раз
   try{ const o = JSON.parse(new TextDecoder().decode(await zip(unb64(m[1].replace(/-/g, "+").replace(/_/g, "/")), DecompressionStream)));
-    OWN.forEach(k => { if(k in o) LS.set(k, merge(LS.get(k), o[k])); });
+    OWN.forEach(k => { if(k in o && k!=="slAcc") LS.set(k, merge(LS.get(k), o[k])); });
     LS.set("imp", id); theme(); }catch(e){ toast(Z() ? "链接不完整，数据未能恢复" : "Ссылка неполная: записи не перенеслись"); } }
 const appUrl = () => { const n = SLG.group(); return location.pathname + "#k=" + encodeURIComponent(LS.get("rc") || "") + "&ic=" + appic() + (n ? "&gn=" + encodeURIComponent(n) : "") + (Z() ? "&zh" : "") + (PACK ? "&d=" + PACK : ""); };
 function reinst(){ if(PACK===null) pack().then(() => { if(SH[SH.length-1]===reinst) refreshSheet(); }); const x = (r, z) => Z() ? z : r; openSheet(`<h2>${x("Сменить значок на экране","更换桌面图标")}</h2><p>${x("Телефон меняет значок только при новой установке. Это три шага.","手机只有在重新安装时才会更换图标，共三步。")}</p><p class="tw:text-center"><img src="icons/${appic()}.svg" alt="" width="64" height="64"></p>
@@ -256,7 +256,7 @@ function setup(){ const x = (r, z) => Z() ? z : r, th = LS.get("theme", "auto"),
     <h3>${x("Цвет значка приложения","应用图标颜色")}</h3>${icons6()}${isApp() ? `<button class="btn wide ghost" data-act="reinst">${x("Значок не сменился? Переустановить","图标没变？重新安装")}</button>` : ""}
     ${isApp() || !LS.get("insOff") ? "" : `<div class="list tw:mt-6"><button class="row" data-act="install"><img src="icons/${appic()}.svg" alt="" width="30" height="30"><span><b>${x("Установить приложение","安装应用")}</b><small>${x("Будет открываться как приложение","像应用一样打开")}</small></span>${icon("chev","sm muted")}</button></div>`}`); }
 document.addEventListener("change", e => { if(e.target.id==="set_col"){ LS.set("accent", e.target.value); theme(); refreshSheet(); render(); } });
-function render(){ if(!READY) return; head(); appHead(); $("main").innerHTML = SLG.wrap(GYM.screen()); }
+function render(){ if(!READY) return; head(); appHead(); SLG.layout.apply(); $("main").innerHTML = SLG.wrap(GYM.screen()); }
 function go(){ render(); }
 
 /* ---------- окна и «назад»: как в «Расписании» ---------- */
@@ -332,25 +332,26 @@ const DORD = (() => {
   const hidSet = () => { const r = localStorage.getItem("dictHid"); if(r!==hraw){ hraw = r; hs = new Set(LS.get("dictHid", [])); } return hs; };
   const changed = () => { LIS.forEach(f => { try{ f(); }catch(e){ console.error(e); } }); render(); refreshSheet(); };
   // закреплённые стоят первыми. dictPin: те же ключи, что у dictHid ("t:", "c:", "k:", "i:")
-  const pins = () => LS.get("dictPin", []), pinned = k => pins().includes(k), kindOf = key => key==="root" ? "t:" : key.slice(0,2)==="t:" ? "c:" : "k:";
-  const up = (kd, ids) => { const p = pins(); return p.length ? ids.filter(x => p.includes(kd+x)).concat(ids.filter(x => !p.includes(kd+x))) : ids; };
-  function pin(k){ const p = pins(); LS.set("dictPin", p.includes(k) ? p.filter(x => x!==k) : [...p, k]); changed(); return !p.includes(k); }
+  const pins = () => LS.get("dictPin", []), tp = k => !!(api.tl && api.tl.p(k)), pinned = k => pins().includes(k) || tp(k), kindOf = key => key==="root" ? "t:" : key.slice(0,2)==="t:" ? "c:" : "k:";
+  const up = (kd, ids) => { const p = pins(), r = x => tp(kd+x) ? 0 : p.includes(kd+x) ? 1 : 2; return p.length || api.tl ? [0,1,2].flatMap(n => ids.filter(x => r(x)===n)) : ids; };   // закреплённое преподавателем — самое первое
+  function pin(k){ if(tp(k)) return null; const p = pins(); LS.set("dictPin", p.includes(k) ? p.filter(x => x!==k) : [...p, k]); changed(); return !p.includes(k); }
   // вид порядка для списка: dictSort {ключ родителя: "std" как в учебнике | "az" по алфавиту | "grp" по группам}; нет записи — свой порядок, если перетаскивали
   // «в обратном порядке» — отдельная кнопка к любому виду: минус в конце ("az-"), для порядка учебника — "rev", как раньше
   const sraw = key => LS.get("dictSort", {})[key] || (ord()[key] ? "own" : "std"), rev = key => /^rev$|-$/.test(sraw(key));
   const mode = key => { const r = sraw(key); return r==="rev" ? "std" : r.replace(/-$/, ""); };
   function setMode(key, m, back = rev(key)){ const s = Object.assign({}, LS.get("dictSort", {})), v = back ? (m==="std" ? "rev" : m+"-") : m; if(v==="own") delete s[key]; else s[key] = v; LS.set("dictSort", s); changed(); }
   const by = {name:null, group:null};   // задаёт gym.js: название главы и номер её группы
-  const sort = (key, ids) => { const m = mode(key), coll = (a,b) => by.name(key,a).localeCompare(by.name(key,b), state.lang==="zh"?"zh":"ru");
+  const sort = (key, ids0) => { const ids = api.tl && api.tl.o(key) ? merge(api.tl.o(key), ids0) : ids0, m = mode(key), coll = (a,b) => by.name(key,a).localeCompare(by.name(key,b), state.lang==="zh"?"zh":"ru");
     const out = m==="std" ? ids.slice() : m==="az" && by.name ? ids.slice().sort(coll) : m==="grp" && by.group ? ids.map((x,i) => [by.group(x),i,x]).sort((a,b) => a[0]-b[0]||a[1]-b[1]).map(x => x[2]) : sort0(key, ids);
     return up(kindOf(key), rev(key) ? out.reverse() : out); };
-  function sort0(key, ids){   // ids — порядок учебника
-    const o = (ord()[key] || []).filter(x => ids.includes(x)); if(!o.length) return ids.slice();
+  const sort0 = (key, ids) => merge(ord()[key] || [], ids);
+  function merge(o0, ids){   // ids — порядок учебника
+    const o = o0.filter(x => ids.includes(x)); if(!o.length) return ids.slice();
     const out = o.slice();
     ids.forEach((x, i) => { if(out.includes(x)) return; let j = i-1; while(j>=0 && !out.includes(ids[j])) j--; out.splice(j<0 ? 0 : out.indexOf(ids[j])+1, 0, x); });
     return out;
   }
-  const hid = k => hidSet().has(k);
+  const th = k => !!(api.tl && api.tl.h(k)), hid = k => hidSet().has(k) || th(k);   // th — скрыто преподавателем («Словарь ЛА», slovar/layout.js)
   function toggle(k){ const h = [...hidSet()]; LS.set("dictHid", h.includes(k) ? h.filter(x => x!==k) : [...h, k]); changed(); }
   let cur = null;   // открытое окно: {key, title, kind, rows:[{id, name}]}
   function open(key, title, kind, rows){ cur = {key, title, kind, rows};
@@ -361,10 +362,11 @@ const DORD = (() => {
           + `<button class="mv" data-act="dordHide" data-v="${esc(c.kind+":"+id)}" aria-label="${h?t.showT:t.hideT}">${icon(h?"eyeoff":"eye","sm")}</button></div>`; }).join("")}</div>`
         + `<button class="btn wide ghost" data-act="dordReset">${t.reset}</button>`); });
   }
-  function drop(key, order){ const o = ord(); if(JSON.stringify(o[key]||[])===JSON.stringify(order)) return; o[key] = order; LS.set("dictOrd", o); const s = Object.assign({}, LS.get("dictSort", {})); if(s[key]){ delete s[key]; LS.set("dictSort", s); } changed(); }
+  function drop(key, order){ if(api.onDrop && api.onDrop(key, order)) return; const o = ord(); if(JSON.stringify(o[key]||[])===JSON.stringify(order)) return; o[key] = order; LS.set("dictOrd", o); const s = Object.assign({}, LS.get("dictSort", {})); if(s[key]){ delete s[key]; LS.set("dictSort", s); } changed(); }
   function reset(){ if(!cur) return; const o = ord(); delete o[cur.key]; LS.set("dictOrd", o); { const s = Object.assign({}, LS.get("dictSort", {})); delete s[cur.key]; LS.set("dictSort", s); }
     const ks = new Set(cur.rows.map(r => cur.kind+":"+r.id)); LS.set("dictHid", [...hidSet()].filter(x => !ks.has(x))); LS.set("dictPin", pins().filter(x => !ks.has(x))); changed(); }
-  return {mode, setMode, rev, by, own:key => !!ord()[key], sort, hid, toggle, pin, pinned, up, open, drop, reset, on:f => LIS.push(f), tt};
+  const api = {tl:null, onDrop:null, th, merge, mode, setMode, rev, by, own:key => !!ord()[key], sort, hid, toggle, pin, pinned, up, open, drop, reset, on:f => LIS.push(f), tt};
+  return api;
 })();
 document.addEventListener("click", e => { if(e.target===$("modal")) return closeSheet(); const b = e.target.closest("[data-act]"); if(!b) return; const a = b.dataset.act, v = b.dataset.v;
   if(a==="close") sheetBack(); else if(a==="setup") pushSheet(setup); else if(a==="install") pushSheet(install); else if(a==="reinst"){ PACK = null; pushSheet(reinst); } else if(a==="cplink") copyText(location.origin + appUrl(), b); else if(a==="insgo"){ const e = DI; DI = null; if(e){ e.prompt(); e.userChoice.then(() => { if($("ins_b")) refreshSheet(); }).catch(() => {}); } } else if(a==="insoff"){ LS.set("insOff", true); render(); toast(Z() ? "可以在设置中安装" : "Установка теперь в настройках"); } else if(a==="set"){ LS.set(b.dataset.k, JSON.parse(v)); theme(); refreshSheet(); render(); } else if(a==="lang"){ state.lang = Z() ? "ru" : "zh"; LS.set("lang", state.lang); theme(); if(READY) render(); else gate(); }
