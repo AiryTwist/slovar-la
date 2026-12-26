@@ -1115,7 +1115,9 @@ const GAI = {play:'<path d="M7 5v14l12-7z" fill="currentColor"/>', stop:'<path d
 const gaic = k => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${GAI[k]}</svg>`;
 const ganOk = it => !!(it.an && ANIM && ANIM[it.id]);
 function ganHTML(it){
-  if(AN.id!==it.id){ AN.id = it.id; AN.t = 0; AN.slow = false; AN.all = false; AN.play = !(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches); }
+  const still = LS.get("gymStill", false);   // настройка «Словаря ЛА»: сначала рисунок, движение — по кнопке
+  if(AN.id!==it.id || AN.still!==still){ AN.id = it.id; AN.still = still; AN.t = 0; AN.slow = false; AN.all = false; AN.play = !still && !(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
+    if(still){ const an = ANIM[it.id], S = an.show || an.f.map((_, i) => i); AN.t = Figure.anim.prep(an).fr[S[S.length>>1]].at; } }
   setTimeout(ganKick, 0);
   if(ANIM[it.id+"x"]) return ganPair(it);
   return `<div class="gfigw"><div class="tw:w-full tw:flex tw:flex-col tw:items-center tw:gap-2" data-ganbox>
@@ -1408,7 +1410,7 @@ function termsView(){
     const live = ordTopics().filter(tp => !DORD.hid("t:"+tp.id)).map(tp => (tp.id==="mych" ? examTile() : "") + `<button class="gtile" data-gtopic="${tp.id}">${FIG["g-tile-"+tp.id] ? `<span class="gill">${fig("g-tile-"+tp.id)}</span>` : `<span class="gem">${TOPIC_EM[tp.id]||"📘"}</span>`}<b>${DORD.pinned("t:"+tp.id) ? PINI : ""}${nameOf(tp)}</b><small>${t.nTerms(countT(tp))} · ${t.nCh(tp.chapters.length)}</small></button>`).join("");
     const soon = t.soonT.filter(([e,n]) => !D.topics.some(tp => tx(tp.name,tp.nz)===n)).map(([e,n]) => `<div class="gtile soon">${(() => { const id = /Плав|游泳/.test(n) ? "swim" : /атлет|田径/.test(n) ? "athl" : ""; return id && FIG["g-tile-"+id] ? `<span class="gill">${fig("g-tile-"+id)}</span>` : `<span class="gem">${e}</span>`; })()}<b>${esc(n)}</b><small>${t.soon}</small></div>`).join("");
     const zt = zmOwner() && !Zh() ? [["me", zmOn(), "中", "Китайский в терминах", "Перевод, пиньинь и озвучка в карточках обычных терминов"], ["sec", zsOn(), "文", "Разделы с китайским", "«Бытовые фразы» и «Русский для учёбы» в списке Словаря"]].map(([k, on, z, n, s]) => `<button class="gzmtog${on?" on":""}" data-gzm="${k}" aria-pressed="${on}"><b lang="zh">${z}</b><span>${n}<small>${s}</small></span><i>${on?"вкл":"выкл"}</i></button>`).join("") : "";
-    if(window.SLOVAR_LA) return SLG.top() + SLED.top() + `<div class="gtiles">${live}</div>` + ordBtn("root", D.topics.filter(tp => DORD.hid("t:"+tp.id)).length) + SLED.bottom() + SLG.bottom();   // SLG — группы, вход и отчёт (slovar/groups.js)
+    if(window.SLOVAR_LA) return SLG.top() + `<div class="gtiles">${live}</div>` + ordBtn("root", D.topics.filter(tp => DORD.hid("t:"+tp.id)).length) + SLG.bottom();   // SLG — группы, вход и отчёт (slovar/groups.js)
     return (window.SLED ? SLED.top() : "") + `<div class="gtiles">${live}${live.includes('data-gtopic="exam"') ? "" : examTile()}${soon}</div>` + ordBtn("root", D.topics.filter(tp => DORD.hid("t:"+tp.id)).length) + zt + (window.SLED ? SLED.bottom() : "");   // китайский для себя: два переключателя в самом низу, чтобы не мешали
   }
   if(G.topic==="exam") return crumb() + examView();

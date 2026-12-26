@@ -29,7 +29,7 @@ async function pull(){
 }
 async function feed(){ const m = me(); if(!m) return; try{ const r = await rpc("sl_feed", {p_code:m.code}); if(r.err){ FERR = r.err; if(r.err==="code"){ LS.del("slMe"); FEED = null; } } else { FEED = r.rows; FERR = ""; } }catch(e){ FERR = "net"; }
   if($("sl_feed")) refreshSheet(); place(); }
-function place(){ const b = document.querySelector("[data-slrow]"); if(!b) return; b.remove(); const g = document.querySelector("#gmain .gtiles"); if(!g) return; if(nNew()) g.insertAdjacentHTML("beforebegin", row()); else g.parentElement.lastElementChild.insertAdjacentHTML("afterend", row()); }   // есть непроверенные — плашка над разделами, нет — внизу
+function place(){ const b = document.querySelector("[data-slrow]"); if(!b) return; if(window.SLOVAR_LA){ b.outerHTML = row(); return; } b.remove(); const g = document.querySelector("#gmain .gtiles"); if(!g) return; if(nNew()) g.insertAdjacentHTML("beforebegin", row()); else g.parentElement.lastElementChild.insertAdjacentHTML("afterend", row()); }   // есть непроверенные — плашка над разделами, нет — внизу
 function attach(h){ H = h; pull(); feed(); }
 let seen = Date.now();
 document.addEventListener("visibilitychange", () => { if(document.visibilityState==="visible" && H && Date.now()-seen > 60000){ seen = Date.now(); pull(); feed(); } });
@@ -43,7 +43,7 @@ const call = async (fn, a) => { try{ return await rpc(fn, a); }catch(e){ return 
 /* ---------- вход по коду ---------- */
 function openLogin(){
   const m = me() || {};
-  pushSheet(() => openSheet(`<h2>Правка словаря</h2><p class="muted">Введите код: появится кнопка «Изменить» у каждой статьи.</p>
+  pushSheet(() => openSheet(`<h2>${window.SLOVAR_LA ? "Вход для преподавателя" : "Правка словаря"}</h2><p class="muted">${window.SLOVAR_LA ? "Введите кодовое слово. Появятся группы, отчёт и кнопка «Изменить» у каждой статьи." : "Введите код: появится кнопка «Изменить» у каждой статьи."}</p>
     <div class="form"><label>Код<input id="sl_code" autocomplete="off" autocapitalize="off" spellcheck="false"></label><label>Как подписывать ваши правки<input id="sl_who" maxlength="40" value="${esc(m.who||"")}" placeholder="Имя"></label></div>
     <div class="btnrow"><button class="btn" data-sl="login">Войти</button></div><p id="sl_m" role="status" class="muted"></p>`));
 }
@@ -134,12 +134,12 @@ async function undo(b){ const r = (FEED||[]).find(x => x.n===+b.dataset.n); if(!
 /* ---------- кнопки в Словаре ---------- */
 const btn = it => me() && !it.my && !it._zm ? `<button data-sl="edit" data-id="${esc(it.id)}">Изменить</button>` : "";
 const row = () => { const n = nNew(); return `<button class="gzmtog${n ? " on" : ""}" data-slrow data-sl="${me() ? "feed" : "enter"}"><b>${icon("edit","sm")}</b><span>${me() ? "Правки словаря" : "Править словарь"}<small>${me() ? (n ? "Есть непроверенные" : "Журнал изменений") : "Вход по коду"}</small></span>${n ? `<i>${n}</i>` : icon("chev","sm muted")}</button>`; };
-const visible = () => !!me() || !!window.SLOVAR_LA || (typeof isAdmin==="function" && isAdmin() && typeof pinOk==="function" && pinOk());   // в «Расписании» вход видит только владелец, в «Словаре ЛА» — все
+const visible = () => !!me() || (typeof isAdmin==="function" && isAdmin() && typeof pinOk==="function" && pinOk());   // вход видит только владелец; в «Словаре ЛА» он в настройках, а строка — в блоке преподавателя (slovar/groups.js)
 const top = () => visible() && nNew() ? row() : "", bottom = () => visible() && !nNew() ? row() : "";
 document.addEventListener("click", e => { const b = e.target.closest && e.target.closest("[data-sl]"); if(!b || !H) return; const k = b.dataset.sl;
   if(k==="enter") openLogin(); else if(k==="login") login(b); else if(k==="edit") openEdit(b.dataset.id); else if(k==="save") save(b); else if(k==="acc") accent();
   else if(k==="orig"){ if(busy) return; busy = true; send(b.closest("[data-sledit]").dataset.sledit, null, "sl_m").then(ok => { busy = false; if(ok){ sheetBack(); toast("Вернули исходный текст"); setTimeout(() => H.redraw(), 80); } }); }
   else if(k==="feed") openFeed(); else if(k==="one") openOne(+b.dataset.n); else if(k==="mark") mark(b); else if(k==="undo") undo(b);
   else if(k==="out"){ LS.del("slMe"); FEED = null; closeSheet(() => render()); } });
-window.SLED = {patch, attach, btn, top, bottom};
+window.SLED = {patch, attach, btn, top, bottom, row};
 })();

@@ -1,4 +1,4 @@
-/* «Словарь ЛА» — отдельный сайт со Словарём из «Расписания»: лёгкая атлетика и глава «ОРУ».
+/* «Словарь ЛА» — отдельный сайт со Словарём из «Расписания»: лёгкая атлетика и три главы гимнастики.
    Здесь только обвязка: вход, шапка, окна, «назад». Сам Словарь — docs/gym.js, правки по коду — docs/sled.js.
    Строки «//@app имя» сборка (scripts/slovar.py) заменяет кусками docs/app.js, чтобы не держать вторую копию. */
 window.SLOVAR_LA = {audio:"../raspisanie/gym-audio/"};   // озвучка лежит открыто на соседнем сайте того же адреса
@@ -168,12 +168,50 @@ function start(){ READY = true; if(!history.state || !history.state.screen) hist
   sfetch("gym/notify.json").then(r => r.json()).then(x => { if(x) DATA.notify = x.t; }).catch(() => {});
   if("serviceWorker" in navigator && location.protocol==="https:") navigator.serviceWorker.register("sw.js").catch(() => {}); }
 
-/* ---------- шапка, тема, язык ---------- */
-function theme(){ const d = matchMedia("(prefers-color-scheme: dark)").matches, s = document.documentElement.style; document.documentElement.dataset.theme = d ? "dark" : "light"; document.documentElement.lang = state.lang;
-  s.setProperty("--accent", d ? "#4cc3a5" : "#0e7c66"); s.setProperty("--accent-soft", d ? "rgba(76,195,165,.18)" : "rgba(14,124,102,.12)"); s.setProperty("--accent-ink", d ? "#111111" : "#ffffff");
+/* ---------- шапка, оформление, язык ---------- */
+const hexRgb = h => { const n=parseInt(h.replace("#",""),16); return [n>>16, n>>8&255, n&255]; };
+const rgba = (h,a) => { const [r,g,b]=hexRgb(h); return `rgba(${r},${g},${b},${a})`; };
+const ACCENTS = {violet:"#5b4bdb", indigo:"#3f51b5", blue:"#1e6fd9", sky:"#0284c7", teal:"#0f8a83", green:"#2f855a", rose:"#be4b7a", plum:"#8e44ad", graphite:"#475467"};
+const ACCENT_NAMES = {ru:{violet:"Фиолетовый",indigo:"Индиго",blue:"Синий",sky:"Небесный",teal:"Бирюзовый",green:"Зелёный",rose:"Пыльная роза",plum:"Сливовый",graphite:"Графит"},
+  zh:{violet:"紫色",indigo:"靛蓝",blue:"蓝色",sky:"天蓝",teal:"青色",green:"绿色",rose:"玫瑰红",plum:"梅紫",graphite:"石墨灰"}};
+// красный/оранжевый в интерфейсе спорят с пометками «экзамен» и «внимание»
+const lum = h => { const c=hexRgb(h).map(v=>{ v/=255; return v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4); }); return .2126*c[0]+.7152*c[1]+.0722*c[2]; };
+const contrast = (a,b) => { const x=lum(a), y=lum(b); return (Math.max(x,y)+.05)/(Math.min(x,y)+.05); };
+// подогнать цвет, чтобы он не сливался с фоном (минимум 3:1 — как требуют правила доступности для кнопок и выделения)
+function readable(hex, bg, min=3){
+  let [h,s,l]=hexToHsl(hex), c=hex;
+  const dark = lum(bg) < .2;
+  for(let i=0;i<60 && contrast(c,bg)<min;i++){ l += dark?1.5:-1.5; l=Math.max(5,Math.min(95,l)); c=hslToHex(h,s,l); }
+  return c;
+}
+function hexToHsl(h){ let [r,g,b]=hexRgb(h).map(x=>x/255); const mx=Math.max(r,g,b), mn=Math.min(r,g,b); let hh=0,s=0; const l=(mx+mn)/2;
+  if(mx!==mn){ const d=mx-mn; s=l>.5?d/(2-mx-mn):d/(mx+mn); hh = mx===r?(g-b)/d+(g<b?6:0) : mx===g?(b-r)/d+2 : (r-g)/d+4; hh*=60; }
+  return [Math.round(hh), Math.round(s*100), Math.round(l*100)]; }
+function hslToHex(h,s,l){ s/=100; l/=100; const k=n=>(n+h/30)%12, a=s*Math.min(l,1-l), f=n=>l-a*Math.max(-1,Math.min(k(n)-3,Math.min(9-k(n),1)));
+  return "#"+[f(0),f(8),f(4)].map(x=>Math.round(x*255).toString(16).padStart(2,"0")).join(""); }
+const GREEN = "#0e7c66", FONTS = {std:"", serif:'Georgia,"Noto Serif","Songti SC","Noto Serif SC","Noto Serif CJK SC",SimSun,serif'};
+const accNow = () => { const a = LS.get("accent", "base"); return a==="base" ? GREEN : ACCENTS[a] || (/^#[0-9a-f]{6}$/i.test(a) ? a : GREEN); };
+function theme(){ const t = LS.get("theme", "auto"), d = t==="dark" || t==="auto" && matchMedia("(prefers-color-scheme: dark)").matches, s = document.documentElement.style; document.documentElement.dataset.theme = d ? "dark" : "light"; document.documentElement.lang = state.lang;
+  const a = d && accNow()===GREEN ? "#4cc3a5" : readable(accNow(), d ? "#1c1a27" : "#ffffff", 3);
+  s.setProperty("--accent", a); s.setProperty("--accent-soft", rgba(a, d ? .18 : .12)); s.setProperty("--accent-ink", contrast(a,"#ffffff")>=contrast(a,"#111111") ? "#ffffff" : "#111111"); s.setProperty("--fz", LS.get("fz", 1));
+  document.body.style.fontFamily = FONTS[LS.get("font", "std")] || "";
   document.querySelector('meta[name="theme-color"]').content = d ? "#0e0d14" : "#f5f5f7"; }
 theme(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", theme);
-function head(){ $("top").innerHTML = `<h1>${Z() ? "田径词典" : "Словарь ЛА"}</h1><button class="lang" data-act="lang" aria-label="${Z() ? "Русский" : "中文"}">${Z() ? "Ру" : "中"}</button>`; }
+const GEAR = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>';
+function head(){ $("top").innerHTML = `<h1>${Z() ? "田径词典" : "Словарь ЛА"}</h1><button class="lang" data-act="lang" aria-label="${Z() ? "Русский" : "中文"}">${Z() ? "Ру" : "中"}</button>${READY ? `<button class="lang tw:inline-flex tw:items-center tw:justify-center tw:text-[var(--accent)]" data-act="setup" aria-label="${Z() ? "设置" : "Настройки"}">${GEAR}</button>` : ""}`; }
+/* настройки: оформление как в «Расписании» → «Внешний вид» */
+function setup(){ const x = (r, z) => Z() ? z : r, th = LS.get("theme", "auto"), ac = LS.get("accent", "base"), own = /^#/.test(ac), seg = (k, def, o) => `<div class="seg">${o.map(([v, n, st]) => `<button data-act="set" data-k="${k}" data-v='${JSON.stringify(v)}' class="${LS.get(k, def)===v ? "on" : ""}" aria-pressed="${LS.get(k, def)===v}"${st ? ` style='font-family:${st}'` : ""}>${n}</button>`).join("")}</div>`;
+  openSheet(`<h2>${x("Настройки","设置")}</h2>${SLG.setup()}
+    <h3>${x("В статьях сначала показывать","词条中先显示")}</h3>${seg("gymStill", false, [[false, x("Анимацию","动画")], [true, x("Рисунок","静态图")]])}
+    <h3>${x("Списки терминов","词条列表")}</h3>${seg("gymGrid", false, [[false, x("Строками","列表")], [true, x("Картинками","图片")]])}
+    <h3>${x("Озвучка","朗读速度")}</h3>${seg("gymSlow", false, [[false, x("Обычная","正常")], [true, x("Медленная","慢速")]])}
+    <h3>${x("Тема","主题")}</h3><div class="themes">${[["auto", x("Как в телефоне","跟随系统"), "◐"], ["light", x("Светлая","浅色"), "☀︎"], ["dark", x("Тёмная","深色"), "☾"]].map(([v, n, i]) => `<button data-act="set" data-k="theme" data-v='"${v}"' class="${th===v ? "on" : ""}" aria-pressed="${th===v}"><span class="ti ${v}">${i}</span>${n}</button>`).join("")}</div>
+    <h3>${x("Размер букв","字号")}</h3><div class="fzrow">${[.9, 1, 1.12, 1.25].map((v, i) => `<button data-act="set" data-k="fz" data-v="${v}" class="${LS.get("fz", 1)===v ? "on" : ""}" aria-label="${Math.round(v*100)}%" style="font-size:${13+i*3}px">A</button>`).join("")}</div>
+    <h3>${x("Шрифт","字体")}</h3>${seg("font", "std", [["std", x("Обычный","普通")], ["serif", x("С засечками","衬线"), FONTS.serif]])}
+    <h3>${x("Цвет кнопок","按钮颜色")}</h3><div class="accgrid tw:[&>*]:min-w-0">${[["base", GREEN, x("Изумрудный","翠绿")], ...Object.entries(ACCENTS).filter(([k]) => k!=="teal").map(([k, c]) => [k, c, ACCENT_NAMES[state.lang][k]])].map(([k, c, n]) => `<button data-act="set" data-k="accent" data-v='"${k}"' class="${k===ac ? "on" : ""}" aria-pressed="${k===ac}"><i style="background:${c}"></i><span>${n}</span></button>`).join("")}
+      <label class="tw:relative tw:flex tw:flex-col tw:items-center tw:gap-1 tw:py-1 tw:text-[var(--muted)]"><i class="anyc" style="${own ? `background:${ac};box-shadow:0 0 0 3px var(--bg),0 0 0 5px var(--ink)` : ""}"></i><span class="tw:font-semibold">${x("Свой","自定义")}</span><input type="color" id="set_col" value="${accNow()}" aria-label="${x("Свой цвет","自定义颜色")}" class="tw:absolute tw:inset-0 tw:h-full tw:w-full tw:cursor-pointer tw:opacity-0"></label></div>
+    ${SLG.door()}`); }
+document.addEventListener("change", e => { if(e.target.id==="set_col"){ LS.set("accent", e.target.value); theme(); refreshSheet(); render(); } });
 function render(){ if(!READY) return; head(); $("main").innerHTML = GYM.screen(); }
 function go(){ render(); }
 
@@ -282,5 +320,5 @@ const DORD = (() => {
   return {mode, setMode, by, own:key => !!ord()[key], sort, hid, toggle, pin, pinned, up, open, drop, reset, on:f => LIS.push(f), tt};
 })();
 document.addEventListener("click", e => { if(e.target===$("modal")) return closeSheet(); const b = e.target.closest("[data-act]"); if(!b) return; const a = b.dataset.act, v = b.dataset.v;
-  if(a==="close") sheetBack(); else if(a==="lang"){ state.lang = Z() ? "ru" : "zh"; LS.set("lang", state.lang); theme(); if(READY) render(); else gate(); }
+  if(a==="close") sheetBack(); else if(a==="setup") pushSheet(setup); else if(a==="set"){ LS.set(b.dataset.k, JSON.parse(v)); theme(); refreshSheet(); render(); } else if(a==="lang"){ state.lang = Z() ? "ru" : "zh"; LS.set("lang", state.lang); theme(); if(READY) render(); else gate(); }
   else if(a==="dordHide") DORD.toggle(v); else if(a==="dordPin") DORD.pin(v); else if(a==="dordReset") DORD.reset(); });
