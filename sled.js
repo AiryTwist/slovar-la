@@ -4,12 +4,13 @@
    только изменённые поля. Журнал «было — стало» видят те, кто ввёл код: «Проверено», «Переозвучить», «Отменить».
    Пользуется общим из app.js: LS, rpc, esc, icon, pushSheet, openSheet, refreshSheet, sheetBack, closeSheet, toast, render, state, SH, $. */
 (function(){
-const TXT = ["t","zh","d","dz","say","add","addz","url","off"], TM = ["goal","dose","how"], AGES = [["1-4","1–4 класс"],["5-8","5–8 класс"],["9-11","9–11 класс"],["sport","Студенты"]];
-const NAME = {t:"Название", zh:"Название на китайском", d:"Описание", dz:"Описание на китайском", say:"Как сказать", goal:"Зачем", dose:"Сколько", how:"Как исправить", add:"От преподавателя", addz:"От преподавателя, на китайском", url:"Ссылка", off:"Видна ли статья"};
+const TXT = ["t","zh","d","dz","say","add","addz","url","off","pic"], TM = ["goal","dose","how"], AGES = [["1-4","1–4 класс"],["5-8","5–8 класс"],["9-11","9–11 класс"],["sport","Студенты"]];
+const NAME = {t:"Название", zh:"Название на китайском", d:"Описание", dz:"Описание на китайском", say:"Как сказать", goal:"Зачем", dose:"Сколько", how:"Как исправить", add:"От преподавателя", addz:"От преподавателя, на китайском", url:"Ссылка", off:"Видна ли статья", pic:"Картинка"};
 const isOwn = id => /^nw-/.test(id);   // статья, которую добавил преподаватель: целиком лежит в базе правок, {c: папка, t, d, …}
 const same = (a, b) => JSON.stringify(a===undefined ? null : a)===JSON.stringify(b===undefined ? null : b), copy = x => x===undefined ? undefined : JSON.parse(JSON.stringify(x));
 let C = LS.get("slEdits", null); if(!C || !C.items) C = {ver:"", items:{}};
 let H = null, FEED = null, FERR = "", busy = false;   // H — Словарь (gym.js): item, tm, reindex, redraw
+const isRep = r => r.kind==="note" && !!(r.v && r.v.rep);   // сообщил студент через «Нашли ошибку?»
 const me = () => LS.get("slMe", null);                // {code, who} — после верного кода
 
 /* ---------- наложение ---------- */
@@ -23,7 +24,7 @@ function put(it, T, v){   // сначала вернуть исходное, п�
     if(!same(o[f], nv)){ o[f] = nv; ch = true; } });
   return ch;
 }
-const mkOwn = (id, v) => ({id, c:v.c, t:v.t||"", zh:v.zh||"", d:v.d||"", dz:v.dz||"", say:v.say||[], add:v.add, addz:v.addz, url:v.url, off:v.off, fig:[], ln:[], lnz:[], src:"добавлено преподавателем", own:1});
+const mkOwn = (id, v) => ({id, c:v.c, t:v.t||"", zh:v.zh||"", d:v.d||"", dz:v.dz||"", say:v.say||[], add:v.add, addz:v.addz, url:v.url, off:v.off, pic:v.pic, fig:[], ln:[], lnz:[], src:"добавлено преподавателем", own:1});
 function patch(d){ const m = {}, cs = new Set((d.cats||[]).map(c => c.id)); (d.items||[]).forEach(it => m[it.id] = it); for(const id in C.items){ const v = C.items[id].v; if(!v) continue; if(isOwn(id)){ if(!m[id] && cs.has(v.c)) d.items.push(mkOwn(id, v)); } else if(m[id]) put(m[id], d.athlTm, v); } }
 function syncOwn(){ let n = 0; const ids = new Set(Object.keys(C.items).filter(isOwn)); H.items().forEach(it => { if(it.own) ids.add(it.id); });
   ids.forEach(id => { const v = (C.items[id]||{}).v, it = H.item(id); if(!v){ if(it){ H.del(id); n++; } return; } const x = mkOwn(id, v); if(!it){ if(H.add(x)) n++; } else if(!same(x, Object.fromEntries(Object.keys(x).map(k => [k, it[k]])))){ Object.assign(it, x); H.reindex(it); n++; } }); return n; }
@@ -31,7 +32,7 @@ function applyAll(){ if(!H) return false; let n = syncOwn(); H.items().forEach(i
 async function pull(){
   try{ const r = await rpc("sl_list", {p_ver:C.ver||""}); if(r && !r.same && r.items){ C = {ver:r.ver, items:r.items}; try{ LS.set("slEdits", C); }catch(e){} if(applyAll()) H.redraw(); if(window.SLG) SLG.words(); } }catch(e){}   // нет сети — остаются правки, сохранённые на телефоне
 }
-async function feed(){ const m = me(); if(!m) return; try{ const r = await rpc("sl_feed", {p_code:m.code}); if(r.err){ FERR = r.err; if(r.err==="code"){ LS.del("slMe"); FEED = null; if(window.ACC && ACC.tdrop) ACC.tdrop(); } } else { FEED = r.rows.filter(x => !/^(kw|gp|bk|ly)-/.test(x.id)); FERR = ""; } }catch(e){ FERR = "net"; }
+async function feed(){ const m = me(); if(!m) return; try{ const r = await rpc("sl_feed", {p_code:m.code}); if(r.err){ FERR = r.err; if(r.err==="code"){ LS.del("slMe"); FEED = null; if(window.ACC && ACC.tdrop) ACC.tdrop(); } } else { FEED = r.rows.filter(x => !/^(kw|gp|bk|ly)-/.test(x.id) && !(window.SLOVAR_LA && isRep(x) && H && !H.item(x.id))); FERR = ""; } }catch(e){ FERR = "net"; }
   if($("sl_feed")) refreshSheet(); place(); }
 function place(){ const b = document.querySelector("[data-slrow]"); if(!b) return; if(window.SLOVAR_LA){ b.outerHTML = row(); return; } b.remove(); const g = document.querySelector("#gmain .gtiles"); if(!g) return; if(nNew()) g.insertAdjacentHTML("beforebegin", row()); else g.parentElement.lastElementChild.insertAdjacentHTML("afterend", row()); }   // есть непроверенные — плашка над разделами, нет — внизу
 function attach(h){ H = h; pull(); feed(); }
@@ -63,7 +64,7 @@ let NEW = null; const itemOf = id => H.item(id) || (NEW && NEW.id===id ? NEW : {
 function openNew(c){ NEW = {id:"nw-" + [...crypto.getRandomValues(new Uint8Array(4))].map(x => x.toString(16).padStart(2, "0")).join(""), c, t:"", zh:"", d:"", dz:"", say:[], own:1}; openEdit(NEW.id); }
 function openEdit(id){
   const it = itemOf(id), nw = NEW && NEW.id===id && !H.item(id), hist = (FEED||[]).some(r => r.id===id); const ex = src(H.T(), id, "goal"), fx = src(H.T(), id, "how");
-  pushSheet(() => openSheet(`<div data-sledit="${esc(id)}"><h2>${nw ? "Новая статья" : "Изменить статью"}</h2>
+  pushSheet(() => openSheet(`<div data-sledit="${esc(id)}"><h2>${nw ? "Новая статья" : "Изменить статью"}</h2>${nw ? "" : `<div id="sl_pic">${picBlock(id)}</div>`}
     <div class="form">${ta("sl_t", NAME.t, it.t, 1)}${ta("sl_d", NAME.d, it.d, 6)}${ta("sl_say", NAME.say + " — каждая фраза с новой строки", (it.say||[]).join("\n"), 3)}${ta("sl_add", "Дописать от себя: появится под описанием", it.add, 2)}<label>Ссылка, например на видео<input id="sl_url" inputmode="url" autocomplete="off" value="${esc(it.url||"")}" placeholder="https://"></label>
     <button type="button" class="btn small ghost" data-sl="acc">Ударение</button><p class="muted small">Поставьте курсор сразу после гласной и нажмите «Ударение». Ещё раз — убрать.</p>
     ${ex ? ta("sl_goal", NAME.goal, ex.goal[0], 2) + AGES.filter(a => ex.dose[a[0]]).map(a => `<label>${NAME.dose}: ${a[1]}<input id="sl_dose_${a[0]}" value="${esc(ex.dose[a[0]])}"></label>`).join("") : ""}
@@ -74,7 +75,25 @@ function openEdit(id){
     ${nw ? "" : `<div class="btnrow tw:mt-4 tw:flex-wrap">${hist ? `<button class="btn small ghost" data-sl="hist" data-id="${esc(id)}">История правок</button>` : ""}${!it.own && txtV(id) ? `<button class="btn small ghost" data-sl="orig">Вернуть исходный текст</button>` : ""}<button class="btn small ghost" data-sl="off">${it.own ? "Удалить статью" : it.off ? "Вернуть в словарь" : "Убрать из словаря"}</button></div>`}</div>`));
   document.querySelectorAll("[data-sledit] textarea").forEach(e => { if(e.offsetParent) grow(e); });
 }
-const txtV = id => { const v = (C.items[id]||{}).v; return !!v && Object.keys(v).some(k => k!=="off"); };
+/* ---------- картинка статьи: скрыть, поставить свою, вернуть. Сохраняется сразу, отдельно от текста ---------- */
+const picBlock = id => { const it = itemOf(id), p = it.pic, has = H.figs(it).length > 0 || !!(it._fg ? it._fg.an : it.an), one = it.figs && it.figs[0]; if(it.figs && it.figs.length) H.need(it);
+  return `<div class="tw:mb-4 tw:rounded-2xl tw:bg-[var(--card)] tw:p-3"><b>Картинка</b>${one ? H.figBox(one, 0) : ""}<p class="muted small tw:my-1">${p && p.x ? "Скрыта: студенты видят только текст." : p ? "Стоит ваша картинка. Прежняя сохранена." : has ? "Если в рисунке ошибка, его можно скрыть, пока не исправим, или заменить своим." : "У этой статьи картинки нет. Можно добавить свою."}</p>
+    <div class="btnrow tw:flex-wrap"><label class="btn small tw:cursor-pointer">${p && p.f ? "Заменить другой" : "Поставить свою"}<input type="file" accept="image/*" class="tw:sr-only" data-slpicf="${esc(id)}"></label>${!(p && p.x) && has ? `<button type="button" class="btn small ghost" data-sl="picx">Скрыть картинку</button>` : ""}${p ? `<button type="button" class="btn small ghost" data-sl="picr">${has ? "Вернуть прежнюю" : "Убрать картинку"}</button>` : ""}</div><p id="sl_pm" role="status" class="muted small tw:m-0"></p></div>`; };
+async function picSet(id, p, msg){ if(busy) return; busy = true; say("sl_pm", "Сохраняем…"); const v = {...((C.items[id]||{}).v || {})}; if(p) v.pic = p; else delete v.pic; const ok = await send(id, Object.keys(v).length ? v : null, "sl_pm"); busy = false; if(!ok) return; const e = $("sl_pic"); if(e) e.innerHTML = picBlock(id); toast(msg); }
+const jpg = (im, max, q) => { const k = Math.min(1, max/Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement("canvas"); c.width = Math.max(1, Math.round(im.naturalWidth*k)); c.height = Math.max(1, Math.round(im.naturalHeight*k)); const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.imageSmoothingQuality = "high"; x.drawImage(im, 0, 0, c.width, c.height); return {u:c.toDataURL("image/jpeg", q), w:c.width, h:c.height}; };
+async function picFile(e){ const id = e.dataset.slpicf, f = e.files[0]; e.value = ""; if(!f || busy) return; const m = me(); if(!m) return openLogin(); say("sl_pm", "Загружаем…"); const url = URL.createObjectURL(f), im = new Image();
+  try{ im.src = url; await im.decode(); if(!im.naturalWidth) throw 0; }catch(x){ URL.revokeObjectURL(url); return say("sl_pm", "Этот файл не открылся. Нужна картинка: JPG или PNG"); }
+  let big = null, th = null; for(const [s, q] of [[1400,.85],[1200,.75],[900,.7],[700,.6]]){ big = jpg(im, s, q); if(big.u.length < 650000) break; } for(const [s, q] of [[220,.7],[160,.6],[110,.5]]){ th = jpg(im, s, q); if(th.u.length < 9000) break; } URL.revokeObjectURL(url);
+  const k = [...crypto.getRandomValues(new Uint8Array(8))].map(x => x.toString(16).padStart(2, "0")).join(""), r = await call("sl_file_put", {p_code:m.code, p_id:k, p_i:0, p_d:big.u}); if(r.err) return say("sl_pm", r.err==="full" ? "Место для файлов закончилось" : r.err);
+  picKeep(k, big.u); await picSet(id, {f:k, w:big.w, h:big.h, th:th.u}, "Картинка заменена: её уже видят все"); }
+/* полная картинка: один раз из базы, дальше из памяти телефона */
+const PU = k => new URL("sl-pic/" + k, location.href).href.split("#")[0], picKeep = (k, u) => { if(window.caches) caches.open("sl-pics").then(c => c.put(PU(k), new Response(u))).catch(() => {}); };
+async function picGet(k){ try{ const h = await (await caches.open("sl-pics")).match(PU(k)); if(h) return await h.text(); }catch(e){} const u = await rpc("sl_file_get", {p_id:k, p_i:0}); if(typeof u!=="string") throw 0; picKeep(k, u); return u; }
+document.addEventListener("change", e => { if(e.target.dataset && e.target.dataset.slpicf) picFile(e.target); });
+async function report(id, v){ try{ const r = await rpc("sl_rep", {p_id:id, p_v:v}); return !!r.ok; }catch(e){ return false; } }
+
+const keepV = id => { const v = (C.items[id]||{}).v || {}, o = {}; ["off","pic"].forEach(k => { if(v[k]) o[k] = v[k]; }); return Object.keys(o).length ? o : null; };   // что остаётся, когда возвращают исходный текст
+const txtV = id => { const v = (C.items[id]||{}).v; return !!v && Object.keys(v).some(k => k!=="off" && k!=="pic"); };
 const lines = id => back2($(id).value), back2 = s => String(s).split("\n").map(back).filter(Boolean);
 function collect(id){   // все поля формы → правка целиком; поле, равное исходному, в неё не входит
   const it = itemOf(id), b = it._b || {}, ex = src(H.T(), id, "goal"), fx = src(H.T(), id, "how"), now = {}, v = {}, bad = [];
@@ -85,8 +104,8 @@ function collect(id){   // все поля формы → правка цели�
   if(fx){ const r = lines("sl_how"), z = lines("sl_howz"); now.how = r.map((x, i) => [x, z[i] || ""]); if(!r.length) bad.push("Напишите, как исправить"); }
   for(const f in now){ const o = TXT.includes(f) ? it : src(H.T(), id, f), base = f in b ? b[f] : o[f], eq = Array.isArray(base) || typeof base==="object" ? same(norm(base), norm(now[f])) : back(base)===now[f];
     if(!eq) v[f] = f==="dose" ? Object.fromEntries(Object.entries(now.dose).filter(([k, x]) => x!==base[k])) : now[f]; }
-  if(it.own){ const o = {c:it.c}; for(const f in now) if(Array.isArray(now[f]) ? now[f].length : now[f]) o[f] = now[f]; return {v:o, bad:bad[0]}; }
-  if(it.off) v.off = 1; return {v:Object.keys(v).length ? v : null, bad:bad[0]};
+  if(it.own){ const o = {c:it.c}; for(const f in now) if(Array.isArray(now[f]) ? now[f].length : now[f]) o[f] = now[f]; if(it.pic) o.pic = it.pic; return {v:o, bad:bad[0]}; }
+  if(it.off) v.off = 1; if(it.pic) v.pic = it.pic; return {v:Object.keys(v).length ? v : null, bad:bad[0]};
 }
 const norm = x => Array.isArray(x) ? x.map(norm) : x && typeof x==="object" ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, norm(y)])) : back(x);
 function full(id, v){ if(isOwn(id)) return Object.fromEntries(TXT.map(f => [f, v ? v[f] : undefined])); const it = H.item(id), b = it._b || {}, o = {}; TXT.concat(TM).forEach(f => { const s = TXT.includes(f) ? it : src(H.T(), id, f); if(s) o[f] = v && v[f]!==undefined ? (f==="dose" ? Object.assign({}, f in b ? b[f] : s[f], v[f]) : v[f]) : f in b ? b[f] : s[f]; }); return o; }   // статья целиком с правкой v
@@ -123,21 +142,23 @@ const pair = (r, f) => { const a = r.was[f], z = r.v && r.v[f]; if(!a || !z) ret
 const when = s => new Date(s).toLocaleString("ru-RU", {day:"numeric", month:"long", hour:"2-digit", minute:"2-digit"});
 const nNew = () => (FEED||[]).filter(r => r.st==="new").length;
 const title = id => { const it = H && H.item(id); if(it) return show(it.t); const r = (FEED||[]).find(x => x.id===id && (x.v && x.v.t || x.was && x.was.t)); return r ? show(r.v && r.v.t || r.was.t) : id; };
-const jrow = r => `<button class="row" data-sl="one" data-n="${r.n}"><span><b>${esc(title(r.id))}</b><small>${esc(r.who)} · ${when(r.at)} · ${r.kind==="note" ? "замечание" : isOwn(r.id) && !r.pv ? "новая статья" : isOwn(r.id) && !r.v ? "статья удалена" : Object.keys(r.was||{}).map(f => f==="off" ? (r.v && r.v.off ? "убрана из словаря" : "возвращена в словарь") : NAME[f].toLowerCase()).join(", ")}</small></span>${icon("chev","sm muted")}</button>`;
+const RW = {pic:"картинка", txt:"текст", zh:"перевод", snd:"озвучка"}, wOf = r => (Array.isArray(r.v.w) ? r.v.w : []).map(k => RW[k]).filter(Boolean).join(", ") || "без уточнения", stOf = r => isRep(r) && r.st==="ok" ? "исправлено" : ST[r.st];
+const jrow = r => `<button class="row" data-sl="one" data-n="${r.n}"><span><b>${esc(title(r.id))}</b><small>${r.st==="new" ? "Новая · " : isRep(r) ? stOf(r)[0].toUpperCase() + stOf(r).slice(1) + " · " : ""}${esc(r.who)} · ${when(r.at)} · ${isRep(r) ? "ошибка: " + wOf(r) : r.kind==="note" ? "замечание" : isOwn(r.id) && !r.pv ? "новая статья" : isOwn(r.id) && !r.v ? "статья удалена" : Object.keys(r.was||{}).map(f => f==="off" ? (r.v && r.v.off ? "убрана из словаря" : "возвращена в словарь") : NAME[f].toLowerCase()).join(", ")}</small></span>${icon("chev","sm muted")}</button>`;
 function openHist(id){ pushSheet(() => openSheet(`<h2>История правок</h2><p class="muted">${esc(title(id))}</p><div class="list">${(FEED||[]).filter(r => r.id===id).map(jrow).join("")}</div>`)); }
-const str = (f, x) => f==="off" ? (x ? "убрана из словаря" : "видна всем") : x==null || x==="" ? "—" : f==="say" ? x.join("\n") : f==="goal" ? x.filter(Boolean).join("\n") : f==="how" ? x.map(y => y.filter(Boolean).join(" ")).join("\n") : f==="dose" ? AGES.filter(a => x[a[0]]).map(a => a[1] + ": " + x[a[0]]).join("\n") : x;
+const str = (f, x) => f==="pic" ? (!x ? "из словаря" : x.x ? "скрыта" : "своя картинка") : f==="off" ? (x ? "убрана из словаря" : "видна всем") : x==null || x==="" ? "—" : f==="say" ? x.join("\n") : f==="goal" ? x.filter(Boolean).join("\n") : f==="how" ? x.map(y => y.filter(Boolean).join(" ")).join("\n") : f==="dose" ? AGES.filter(a => x[a[0]]).map(a => a[1] + ": " + x[a[0]]).join("\n") : x;
 function openFeed(){ feed();
-  pushSheet(() => { const L = FEED||[], g = [["Новые", L.filter(r => r.st==="new")], ["Ждут переделки", L.filter(r => r.st==="voice")], ["Раньше", L.filter(r => !["new","voice"].includes(r.st))]];
+  pushSheet(() => { const L = FEED||[], g = [["Ошибки, о которых сообщили студенты", L.filter(r => r.st==="new" && isRep(r))], ["Новые правки", L.filter(r => r.st==="new" && !isRep(r))], ["Ждут переделки", L.filter(r => r.st==="voice")], ["Раньше", L.filter(r => !["new","voice"].includes(r.st))]];
     openSheet(`<div id="sl_feed"><h2>Правки словаря</h2>${FERR ? `<p class="muted">${ERR[FERR]||""}</p>` : !FEED ? `<p class="muted">Загружаем…</p>` : !L.length ? `<p class="muted">Правок пока нет.</p>` : ""}${g.filter(x => x[1].length).map(([h, rs]) => `<h3>${h}</h3><div class="list">${rs.map(jrow).join("")}</div>`).join("")}
     <p class="tw:mt-6"><button class="btn small ghost" data-sl="out">Выйти из режима правки</button></p></div>`); });
 }
+const repPic = r => { const it = H.item(r.id), v = r.v; if(!it || typeof v.f!=="string" || !(v.x>=0 && v.x<=1 && v.y>=0 && v.y<=1)) return ""; H.need(it); const h = H.figBox(v.f, 0, [v.x, v.y]); return h ? `<div class="gsheet">${h}</div>` : H.figs(it).includes(v.f) ? `<p class="gsheet muted">Загружаем картинку…</p>` : `<p class="gsheet muted">Место было отмечено на картинке, которую потом заменили.</p>`; };
 function openOne(n){
   pushSheet(() => { const r = (FEED||[]).find(x => x.n===n); if(!r) return openSheet(`<p class="muted">Запись не найдена.</p>`);
     const z = r.kind==="ed" && (H.item(r.id) || isOwn(r.id)) ? full(r.id, r.v) : {}, box = (h, x, dim) => `<div class="tw:mt-1 tw:rounded-xl tw:p-3 tw:text-base tw:leading-6 tw:whitespace-pre-line ${dim ? "tw:bg-[var(--card2)] tw:text-[var(--muted)]" : "tw:bg-[var(--accent-soft)]"}"><span class="tw:block tw:text-sm tw:font-semibold">${h}</span>${esc(show(x))}</div>`;
-    openSheet(`<h2>${esc(title(r.id))}</h2><p class="muted">${esc(r.who)} · ${when(r.at)} · ${ST[r.st]}</p>
-      ${r.kind==="note" ? box("Замечание", r.v.text) : Object.keys(r.was||{}).map(f => `<h3>${NAME[f]}</h3>${box("Было", str(f, r.was[f]), true)}${box("Стало", str(f, z[f]))}`).join("")}
+    openSheet(`<h2>${esc(title(r.id))}</h2><p class="muted">${esc(r.who)} · ${when(r.at)} · ${stOf(r)}</p>
+      ${isRep(r) ? `<p class="tw:my-2"><b>Что неверно:</b> ${wOf(r)}${r.v.zh ? " (студент читает по-китайски)" : ""}</p>${r.v.text ? box("Сообщение", r.v.text) : ""}${repPic(r)}` : r.kind==="note" ? box("Замечание", r.v.text) : Object.keys(r.was||{}).map(f => `<h3>${NAME[f]}</h3>${box("Было", str(f, r.was[f]), true)}${box("Стало", str(f, z[f]))}`).join("")}
       ${voiceF(r) ? `<p class="tw:mt-4">Изменились слова, которые озвучены. Старая запись к ним больше не включается, пока читает голос телефона.</p>` : ""}${zhF(r) ? `<p class="tw:mt-2">Русский текст изменился, а китайский остался прежним. Проверьте перевод.</p>` : ""}
-      <div class="btnrow tw:flex-wrap">${r.st==="new"||r.st==="voice"||r.st==="done" ? `<button class="btn" data-sl="mark" data-n="${n}" data-st="ok">Проверено</button>` : ""}${r.st!=="voice" && r.st!=="merged" ? `<button class="btn ghost" data-sl="mark" data-n="${n}" data-st="voice">${r.kind==="note" ? "Передать на переделку" : "Переозвучить"}</button>` : ""}${H.item(r.id) ? `<button class="btn ghost" data-gopen="${esc(r.id)}">Открыть статью</button>` : ""}${r.kind==="ed" ? `<button class="btn ghost" data-sl="undo" data-n="${n}">${r.last ? "Отменить правку" : "Вернуть этот вариант"}</button>` : ""}</div><p id="sl_m" role="status" class="muted"></p>`); });
+      <div class="btnrow tw:flex-wrap">${r.st==="new"||r.st==="voice"||r.st==="done" ? `<button class="btn" data-sl="mark" data-n="${n}" data-st="ok">${isRep(r) ? "Исправлено" : "Проверено"}</button>` : ""}${r.st!=="voice" && r.st!=="merged" ? `<button class="btn ghost" data-sl="mark" data-n="${n}" data-st="voice">${r.kind==="note" ? "Передать на переделку" : "Переозвучить"}</button>` : ""}${isRep(r) && H.item(r.id) ? `<button class="btn ghost" data-sl="edit" data-id="${esc(r.id)}">Изменить статью</button>` : ""}${H.item(r.id) ? `<button class="btn ghost" data-gopen="${esc(r.id)}">Открыть статью</button>` : ""}${r.kind==="ed" ? `<button class="btn ghost" data-sl="undo" data-n="${n}">${r.last ? "Отменить правку" : "Вернуть этот вариант"}</button>` : ""}</div><p id="sl_m" role="status" class="muted"></p>`); });
 }
 async function mark(b){ const m = me(), n = +b.dataset.n; if(!m) return; b.disabled = true; const r = await call("sl_mark", {p_code:m.code, p_n:n, p_st:b.dataset.st}); b.disabled = false; if(r.err) return say("sl_m", r.err);
   const x = (FEED||[]).find(y => y.n===n); if(x) x.st = b.dataset.st; place(); sheetBack(); }
@@ -155,8 +176,8 @@ const row = () => { const n = nNew(); return `<button class="gzmtog${n ? " on" :
 const visible = () => !!me() || (typeof isAdmin==="function" && isAdmin() && typeof pinOk==="function" && pinOk());   // вход видит только владелец; в «Словаре ЛА» он в настройках, а строка — в блоке преподавателя (slovar/groups.js)
 const top = () => visible() && nNew() ? row() : "", bottom = () => visible() && !nNew() ? row() : "";
 document.addEventListener("click", e => { const b = e.target.closest && e.target.closest("[data-sl]"); if(!b || !H) return; const k = b.dataset.sl;
-  if(k==="enter") openLogin(); else if(k==="login") login(b); else if(k==="edit") openEdit(b.dataset.id); else if(k==="save") save(b); else if(k==="acc") accent(); else if(k==="new") openNew(b.dataset.c); else if(k==="hist") openHist(b.dataset.id); else if(k==="off") setOff(b);
-  else if(k==="orig"){ if(busy) return; busy = true; (id => send(id, H.item(id).off ? {off:1} : null, "sl_m"))(b.closest("[data-sledit]").dataset.sledit).then(ok => { busy = false; if(ok){ sheetBack(); toast("Вернули исходный текст"); setTimeout(() => H.redraw(), 80); } }); }
+  if(k==="enter") openLogin(); else if(k==="login") login(b); else if(k==="edit") openEdit(b.dataset.id); else if(k==="save") save(b); else if(k==="acc") accent(); else if(k==="new") openNew(b.dataset.c); else if(k==="hist") openHist(b.dataset.id); else if(k==="off") setOff(b); else if(k==="picx" || k==="picr") picSet(b.closest("[data-sledit]").dataset.sledit, k==="picx" ? {x:1} : null, k==="picx" ? "Картинку больше не видно" : "Картинка вернулась");
+  else if(k==="orig"){ if(busy) return; busy = true; (id => send(id, keepV(id), "sl_m"))(b.closest("[data-sledit]").dataset.sledit).then(ok => { busy = false; if(ok){ sheetBack(); toast("Вернули исходный текст"); setTimeout(() => H.redraw(), 80); } }); }
   else if(k==="feed") openFeed(); else if(k==="one") openOne(+b.dataset.n); else if(k==="mark") mark(b); else if(k==="undo") undo(b);
   else if(k==="out"){ if(window.ACC && ACC.tout) ACC.tout(); LS.del("slMe"); FEED = null; closeSheet(() => render()); } });
 /* кодовые слова групп «Словаря ЛА» лежат в той же таблице под номерами kw-…: статьями они не являются, в журнал не попадают (slovar/groups.js) */
@@ -164,5 +185,5 @@ const aux = id => (C.items[id]||{}).v || null;
 async function auxPut(id, v){ const m = me(); let r; for(let i = 0; i < 2; i++){ r = await call("sl_put", {p_code:m.code, p_who:m.who, p_id:id, p_prev:(C.items[id]||{}).n || 0, p_v:v, p_was:null}); if(r.err!=="conflict") break; C.ver = ""; await pull(); } if(r.err) return r.err;
   C.items[id] = {n:r.n, v}; C.ver = ""; try{ LS.set("slEdits", C); }catch(e){} call("sl_mark", {p_code:m.code, p_n:r.n, p_st:"ok"}); return ""; }
 const auxIds = p => Object.keys(C.items).filter(id => id.startsWith(p));
-window.SLED = {aux, auxIds, feed, login:openLogin, auxPut, patch, attach, foot, btn, top, bottom, row};
+window.SLED = {picGet, report, aux, auxIds, feed, login:openLogin, auxPut, patch, attach, foot, btn, top, bottom, row};
 })();

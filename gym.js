@@ -845,7 +845,7 @@ function load(){
     wuFolders();
     if(window.MYCH){ applyMy(); MYCH.on(myChanged); MYCH.checkIncoming(); }
     render();
-    if(window.SLED) SLED.attach({items:() => D.items, item:id => ITEM[id], T:() => D.athlTm, reindex:it => { idxText(it); STEMS = null; if(BYCAT[it.c] && BYCAT[it.c].includes(it)===!!it.off) BYCAT[it.c] = D.items.filter(x => x.c===it.c && !x.off); },
+    if(window.SLED) SLED.attach({items:() => D.items, item:id => ITEM[id], T:() => D.athlTm, figs:it => it._fg ? it._fg.figs : it.figs, need:it => loadFigs(chOf(it)), figBox, reindex:it => { picFix(it); idxText(it); STEMS = null; if(BYCAT[it.c] && BYCAT[it.c].includes(it)===!!it.off) BYCAT[it.c] = D.items.filter(x => x.c===it.c && !x.off); },
       add:it => { if(!CAT[it.c]) return false; D.items.push(it); indexItem(it); STEMS = null; return true; }, del:id => { const it = ITEM[id]; if(!it) return; delete ITEM[id]; D.items = D.items.filter(x => x!==it); if(BYCAT[it.c]) BYCAT[it.c] = BYCAT[it.c].filter(x => x!==it); STEMS = null; }, redraw:() => { if(state.screen!=="dict") return; const r = $("gres"); if(G.q.trim() && r) r.innerHTML = results(); else render(); if(document.querySelector("#sheet .gitem") && SH.length) refreshSheet(); }});
   }).catch(() => { loading = false; failed = true; render(); });
 }
@@ -854,8 +854,17 @@ function indexItem(it){
   if((TOPOF[(CAT[it.c]||{}).ch]||{}).zh) it._zo = 1;
   it.fig = [...new Set(it.fig)];   // в главах встречается один рисунок дважды («рис. 161, 161»)
   try{ it.figs = it.fig.length ? it.fig : it.gen ? [genFig("g:"+it.id, it.gen)] : []; }catch(e){ it.figs = []; console.warn("рисунок", it.id, e); }   // одна неудачная поза не должна ломать весь словарь
-  idxText(it);
+  picFix(it); idxText(it);
 }
+/* картинку скрыл или заменил преподаватель (sled.js): it.pic = {x:1} или {f: номер файла, w, h, th: маленькая}. Исходное лежит в it._fg */
+const PIC_OK = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/;
+function picFix(it){
+  const p = it.pic; if(!p && !it._fg) return; if(!it._fg) it._fg = {figs:it.figs, nf:it.nf, an:it.an, lz:it.lz, lg:it.lg};
+  Object.assign(it, it._fg); if(!p) return; Object.assign(it, {figs:[], nf:0, an:0, lz:null, lg:null});
+  if(/^[0-9a-f]{16}$/.test(p.f||"") && PIC_OK.test(p.th||"") && +p.w>0 && +p.h>0){ const k = "p-" + p.f; if(!FIG[k]) FIG[k] = [p.th, +p.w, +p.h, 1, 0, 0, 0, 1]; it.figs = [k]; }
+}
+const PICQ = {};   // полная картинка преподавателя — когда статью открыли
+function picNeed(k){ const f = FIG[k]; if(!f || !f[7] || PICQ[k] || !window.SLED || !SLED.picGet) return; PICQ[k] = 1; SLED.picGet(k.slice(2)).then(u => { if(!PIC_OK.test(u||"")) throw 0; FIG[k] = [u, f[1], f[2], 1]; if(document.querySelector("#sheet .gsheet") && SH.length) refreshSheet(); }).catch(() => { setTimeout(() => { delete PICQ[k]; }, 5000); }); }
 function idxText(it){   // поисковые поля статьи — заново и после правки
   const hy = x => x.replace(/[`́]/g,"").replace(/([А-Яа-яЁё]+)-([А-Яа-яЁё]+)/g, "$1$2 $1-$2");   // «Нале-во» ищется и как «налево»
   it._tw = words(hy(it.t)); it._w = words(hy([it.t, ...(it.say||[])].join(" "))); it._dw = words(it.d||""); it._tt = norm(it.t).replace(/\s*\([^)]*\)/g,"").replace(/[^a-zа-я0-9 ]+/g," ").replace(/\s+/g," ").trim();
@@ -969,7 +978,7 @@ function genFig(key, codes){
   return key;
 }
 // f = [картинка, w, h, цветная?, слой «мяч»]: обычный рисунок — маска цвета текста; мяч — оранжевым слоем поверх; цветные (жесты ФИБА) — как есть
-const fig = id => figOf(FIG[id]);
+const fig = id => { if(/^p-/.test(id)) picNeed(id); return figOf(FIG[id]); };
 const figOf = f => { if(!f) return ""; const ar = (f[1]/f[2]).toFixed(3);
   if(f[3]) return `<img class="gfig gimg" src="${f[0]}" alt="" style="--ar:${ar};aspect-ratio:${ar}">`;
   return `<i class="gfig" style="--m:url(${f[0]});--ar:${ar};aspect-ratio:${ar}${f[4] ? `;background:url(${f[4]}) center/contain no-repeat,var(--ink)` : ""}${f[5] ? `;--gu:${f[5]}px` : ""}"></i>`; };
@@ -1885,22 +1894,30 @@ function addToSet(setId, id){
   const r = "g:" + id, had = s.refs.includes(r); if(!had) s.refs.push(r); LS.set("cardSets", all);
   toast(had ? t.already(s.name) : t.addedTo(s.name)); history.back();
 }
+/* рисунок, на котором показывают место ошибки: at = [x, y] в долях от 0 до 1. Длинная лента кадров листается вбок */
+function figBox(id, i, at){ const f = FIG[id]; if(!f) return ""; const r = f[1]/f[2];
+  return `<div class="tw:my-2 tw:overflow-x-auto"><div data-gpt="${i}" data-f="${esc(id)}" class="tw:relative tw:cursor-crosshair tw:overflow-hidden tw:rounded-xl tw:bg-[var(--card2)]" style="aspect-ratio:${r.toFixed(3)};${r>2 ? "height:170px" : `width:min(100%,${Math.round(300*r)}px)`}">${f[3] ? `<img src="${f[0]}" alt="" draggable="false" class="tw:size-full">` : `<i class="tw:block tw:size-full" style="background:var(--ink);-webkit-mask:url(${f[0]}) center/100% 100% no-repeat;mask:url(${f[0]}) center/100% 100% no-repeat"></i>`}${at ? `<span class="tw:pointer-events-none tw:absolute tw:size-8 tw:-translate-1/2 tw:rounded-full tw:border-4 tw:border-[#e5484d] tw:shadow-md" style="left:${(at[0]*100).toFixed(1)}%;top:${(at[1]*100).toFixed(1)}%"></span>` : ""}</div></div>`; }
+const RPW = [["pic","Картинка","图"],["txt","Текст","文字"],["zh","Перевод","翻译"],["snd","Озвучка","发音"]]; let RP = null;
 function openReportT(id){
-  const t = TL(), it = ITEM[id];
-  pushSheet(() => openSheet(`<div class="gym gsheet"><h2>${t.repT}</h2><p><b>${sth(it.t)}</b></p><p class="muted">${t.repIntro}</p>
-    <div class="form"><textarea id="grep_t" placeholder="${esc(t.repPh)}"></textarea></div><div class="btnrow"><button class="btn" data-grepsend="${esc(id)}">${t.repSend}</button></div><p id="grep_m"></p></div>`));
+  const t = TL(), it = ITEM[id]; RP = {id, w:[], p:null}; loadFigs(chOf(it));
+  pushSheet(() => openSheet(`<div class="gym gsheet"><h2>${t.repT}</h2><p><b>${sth(it.t)}</b></p><p class="tw:mb-1">${tx("Что неверно?","哪里不对？")}</p>
+    <div class="pick">${RPW.filter(([k]) => k!=="pic" || it.figs.length || it.an).map(([k, r, z]) => `<button class="${RP.w.includes(k) ? "on" : ""}" aria-pressed="${RP.w.includes(k)}" data-grw="${k}">${tx(r, z)}</button>`).join("")}</div>
+    ${RP.w.includes("pic") && it.figs.length ? `<p class="muted tw:mt-3 tw:mb-0">${tx("Нажмите на место, где ошибка (необязательно).","请点一下图上错误的位置（可不选）。")}</p>${it.figs.map((f, i) => figBox(f, i, RP.p && RP.p.f===f ? [RP.p.x, RP.p.y] : null)).join("")}` : ""}
+    <div class="form tw:mt-3"><textarea id="grep_t" maxlength="1500" placeholder="${esc(t.repPh)}" aria-label="${tx("Что исправить","说明")}"></textarea></div><div class="btnrow"><button class="btn" data-grepsend="${esc(id)}">${t.repSend}</button></div><p id="grep_m" role="status"></p></div>`));
 }
-async function sendReportT(id){
-  const t = TL(), it = ITEM[id], ta = $("grep_t"), m = $("grep_m"); if(!m || !ta) return;
-  const txt = ta.value.trim(); if(!txt){ m.textContent = t.repEmpty; return; }
-  m.innerHTML = typeof SPIN!=="undefined" ? SPIN : "…";
-  try{
-    const ch = CHAP[chOf(it)];
-    const r = await fetch("https://ntfy.sh/", {method:"POST", body:JSON.stringify({topic:`${DATA.notify}-report`, title:`🐞 Словарь · ${ch?ch.name:""} · ${plain(it.t)} · ${state.lang}`,
-      message:`${txt}\n\nСтатья ${it.id}: ${plain(it.t)}`, tags:["bug"]})});
-    if(!r.ok) throw new Error(r.status);
-    m.textContent = t.repOk; ta.value = "";
-  }catch(e){ m.textContent = t.repErr; }
+document.addEventListener("click", e => { if(!RP || !$("grep_t") || !e.target.closest) return; const b = e.target.closest("[data-grw]"), p = e.target.closest("[data-gpt]");
+  if(b){ const k = b.dataset.grw; RP.w = RP.w.includes(k) ? RP.w.filter(x => x!==k) : [...RP.w, k]; if(!RP.w.includes("pic")) RP.p = null; refreshSheet(); }
+  else if(p){ const r = p.getBoundingClientRect(), c = v => Math.round(Math.min(1, Math.max(0, v))*1000)/1000, sc = p.parentElement.scrollLeft, i = p.dataset.gpt; RP.p = {f:p.dataset.f, x:c((e.clientX-r.left)/r.width), y:c((e.clientY-r.top)/r.height)}; refreshSheet(); const q = document.querySelector(`#sheet [data-gpt="${i}"]`); if(q) q.parentElement.scrollLeft = sc; } });
+async function sendReportT(id, b){
+  const t = TL(), it = ITEM[id], ta = $("grep_t"), m = $("grep_m"); if(!m || !ta || !RP) return;
+  const txt = ta.value.trim(); if(!txt && !RP.p){ m.textContent = RP.w.includes("pic") && it.figs.length ? tx("Отметьте место на картинке или напишите пару слов","请在图上标出位置或写几个字") : t.repEmpty; return; }
+  m.innerHTML = typeof SPIN!=="undefined" ? SPIN : "…"; if(b) b.disabled = true;
+  const w = RP.w.map(k => RPW.find(x => x[0]===k)[1]).join(", "), ch = CHAP[chOf(it)];
+  // в общий список ошибок (его видит и преподаватель) и уведомлением автору; хватает одного из двух
+  const [a, c] = await Promise.all([window.SLED && SLED.report ? SLED.report(id, {text:txt, w:RP.w, ...(RP.p || {}), zh:Zh() ? 1 : 0}) : false,
+    fetch("https://ntfy.sh/", {method:"POST", body:JSON.stringify({topic:`${DATA.notify}-report`, title:`🐞 Словарь · ${ch?ch.name:""} · ${plain(it.t)} · ${state.lang}`,
+      message:`${w ? w + "\n" : ""}${txt || "Место отмечено на картинке"}\n\nСтатья ${it.id}: ${plain(it.t)}`, tags:["bug"]})}).then(r => r.ok, () => false)]);
+  if(!$("grep_m")) return; if(b) b.disabled = false; if(a || c){ $("grep_m").textContent = t.repOk; $("grep_t").value = ""; RP.p = null; } else $("grep_m").textContent = t.repErr;
 }
 // по фазам: кадры рисунка-описания по одному, крупно, по кругу. Границы кадров — по пустым промежуткам между ними
 const PH = {i:0, fr:null, img:null, timer:null, play:true};
@@ -2561,7 +2578,7 @@ document.addEventListener("click", e => {
   if(d.gtocards!==undefined) return openToCards(d.gtocards);
   if(d.gtoset!==undefined) return addToSet(d.gtoset, d.gid);
   if(d.greport!==undefined) return openReportT(d.greport);
-  if(d.grepsend!==undefined) return sendReportT(d.grepsend);
+  if(d.grepsend!==undefined) return sendReportT(d.grepsend, b);
   if(d.gphase!==undefined) return openPhases(d.gphase);
   if(d.gphs!==undefined){ if(!PH.fr) return; PH.play = false; const p = $("gphp"); if(p) p.textContent = "▶"; PH.i = (PH.i + +d.gphs + PH.fr.length) % PH.fr.length; return drawPhase(); }
   if(d.gphp!==undefined){ PH.play = !PH.play; b.textContent = PH.play ? "⏸" : "▶"; return; }
