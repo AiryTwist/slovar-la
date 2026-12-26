@@ -887,14 +887,26 @@ function wnorm(x){ return " "+norm(x).replace(/[^a-zа-я0-9]+/g," ")+" "; }
 const FIGU = {}, figUrl = ch => ch && D.figFiles && D.figFiles[ch] ? Zh() && D.figZ && D.figZ[ch] || D.figFiles[ch] : "";   // у китайского режима свои рисунки — с китайскими надписями
 const figStale = ch => { const u = figUrl(ch); return !!u && FIGU[ch]!==u; };   // язык переключили — рисунки главы ещё от другого языка
 const figGet = async (ch, u) => { try{ const r = await sfetch(u); if(r.ok) return await r.json(); }catch(e){} const ru = D.figFiles[ch]; if(u===ru) return null; const r = await sfetch(ru); return r.ok ? r.json() : null; };   // китайских нет под рукой (без сети) — покажем русские
+/* маленькие картинки для списков (gym/th-*.json, scripts/thumbs.py): в 3–6 раз легче полных, поэтому список показываем по ним сразу,
+   а полные рисунки и движения догружаем следом — они нужны только в самой статье */
+const TH = {}, THP = {}, THD = {}, thUrl = u => u.replace("/fig-", "/th-");
+const thGet = u => THP[u] || (THP[u] = sfetch(u).then(r => r.ok ? r.json() : null).catch(() => null).then(j => { if(!j) delete THP[u]; return j; }));
+function preTh(tp){   // открыт раздел: заранее берём картинки всех глав, по одной
+  if((navigator.connection||{}).saveData || preTh.id===tp.id+Zh()) return; const id = preTh.id = tp.id+Zh();
+  (async () => { for(const c of ordChaps(tp)){ if(preTh.id!==id) return; const u = figUrl(c); if(u) await thGet(thUrl(u)); } if(preTh.id===id) offDraw(tp.id); })(); }
+function figDraw(full){ clearTimeout(loadFigs.t); figDraw.full = figDraw.full || full; loadFigs.t = setTimeout(() => {   // несколько глав подряд — одна перерисовка; при поиске — только результаты (клавиатура не закрывается)
+  const f = figDraw.full; figDraw.full = false; if(state.screen!=="dict") return;
+  // пришли полные рисунки, а на экране только список с маленькими — не трогаем, чтобы картинки не мигали
+  const m = $("main"), still = f && m && m.querySelector(".gth") && !m.querySelector(".gfig:not(.gth .gfig)") && !m.querySelector(".gth:empty");
+  const r = $("gres"); if(still){} else if(G.q.trim() && r) r.innerHTML = results(); else render();
+  const sh = document.querySelector("#sheet .gsheet"); if(sh && SH.length) refreshSheet(); }, full ? 60 : 0); }
 function loadFigs(ch){
-  if(!ANL && D.items.some(i => i.an && chOf(i)===ch)) loadAnim();   // движения нужны любой главе, где они есть
-  const u = figUrl(ch); if(!u || (FIGL[ch] && FIGU[ch]===u)) return; FIGL[ch] = "…"; FIGU[ch] = u;
-  figGet(ch, u).then(f => { if(!f || FIGU[ch]!==u) return; Object.keys(f).forEach(k => { delete FRC[k]; }); for(const k in CARL) if(CARL[k].some(([x]) => f[x])) delete CARL[k]; Object.assign(FIG, f); FIGL[ch] = true;
-    clearTimeout(loadFigs.t); loadFigs.t = setTimeout(() => {   // несколько глав подряд — одна перерисовка; при поиске — только результаты (клавиатура не закрывается)
-      if(state.screen!=="dict") return;
-      const r = $("gres"); if(G.q.trim() && r) r.innerHTML = results(); else render();
-      const sh = document.querySelector("#sheet .gsheet"); if(sh && SH.length) refreshSheet(); }, 60); }).catch(() => { FIGL[ch] = false; });
+  const u = figUrl(ch), an = () => { if(!ANL && D.items.some(i => i.an && chOf(i)===ch)) loadAnim(); };   // движения нужны любой главе, где они есть
+  if(!u) return an(); if(FIGL[ch] && FIGU[ch]===u) return; FIGL[ch] = "…"; FIGU[ch] = u;
+  thGet(thUrl(u)).then(t => { if(!t || FIGU[ch]!==u) return;
+    for(const k in t) if(k!=="@"){ TH[k] = t[k]; if(!FIG[k] && !t[k][6]) FIG[k] = [...t[k].slice(0, 6), 0, 1]; }   // пока нет полного рисунка, статья тоже показывает маленький (последняя единица)
+    if(THD[ch]!==u){ THD[ch] = u; figDraw(false); } }).then(() => figGet(ch, u)).then(f => { if(FIGU[ch]!==u) return; if(!f) throw 0;
+    Object.keys(f).forEach(k => { delete FRC[k]; }); for(const k in CARL) if(CARL[k].some(([x]) => f[x])) delete CARL[k]; Object.assign(FIG, f); FIGL[ch] = true; figDraw(true); an(); }).catch(() => { if(FIGU[ch]===u) FIGL[ch] = false; });
 }
 // где человек в словаре — хранится в истории браузера: «назад» ведёт на шаг вверх, а после обновления страницы открывается то же место
 // dp — сколько шагов истории от начала словаря, tdp — на каком шаге открыт список глав раздела: крошки отматывают ровно столько, сколько нужно
@@ -956,7 +968,8 @@ function genFig(key, codes){
   return key;
 }
 // f = [картинка, w, h, цветная?, слой «мяч»]: обычный рисунок — маска цвета текста; мяч — оранжевым слоем поверх; цветные (жесты ФИБА) — как есть
-const fig = id => { const f = FIG[id]; if(!f) return ""; const ar = (f[1]/f[2]).toFixed(3);
+const fig = id => figOf(FIG[id]);
+const figOf = f => { if(!f) return ""; const ar = (f[1]/f[2]).toFixed(3);
   if(f[3]) return `<img class="gfig gimg" src="${f[0]}" alt="" style="--ar:${ar};aspect-ratio:${ar}">`;
   return `<i class="gfig" style="--m:url(${f[0]});--ar:${ar};aspect-ratio:${ar}${f[4] ? `;background:url(${f[4]}) center/contain no-repeat,var(--ink)` : ""}${f[5] ? `;--gu:${f[5]}px` : ""}"></i>`; };
 const wide = ids => ids.some(i => FIG[i] && FIG[i][1]/FIG[i][2] > 1.25);
@@ -1346,8 +1359,8 @@ function catIcon(it){   // сначала подзаголовок внутри 
 }
 const icThumb = it => `<span class="gth gthi"><svg viewBox="0 0 24 24" aria-hidden="true">${CIC[catIcon(it)]||CIC.book}</svg></span>`;
 const thumb = it => { const f = it.figs && it.figs[0]; if(!f) return icThumb(it);   // выжимки-схемы (nt) тоже показываем картинкой — Даша хочет видеть её всегда
-  if(FIG[f] && FIG[f][3] && it.nf > 1) return `<span class="gth"><img class="gimg1" src="${FIG[f][0]}" alt=""></span>`;   // лента цветных кадров — в списке только первый
-  return `<span class="gth${FIG[f] && FIG[f][1]/FIG[f][2] > 1.5 ? " gw" : ""}">${FIG[f] ? fig(f) : ""}</span>`; };
+  const F = TH[f] || FIG[f]; if(F && F[3] && it.nf > 1) return `<span class="gth"><img class="gimg1" src="${F[0]}" alt=""></span>`;   // лента цветных кадров — в списке только первый
+  return `<span class="gth${F && F[1]/F[2] > 1.5 ? " gw" : ""}">${figOf(F)}</span>`; };
 const rowHTML = it => zmFull(it) && zcOn(it) ? `<div class="grw gzmr" data-gopen="${esc(it.id)}">${thumb(it)}<span class="gct"><b lang="zh">${esc(it.zh)}</b><small class="gzmpy">${esc(zmPy(it))}</small><small>${sth(it.t)}</small></span>${zspk(it.zh)}${favBtn(it.id)}</div>` : `<div class="grw" data-gopen="${esc(it.id)}">${thumb(it)}<span class="gct"><b>${sth(it.t)}</b><small>${esc(short(it))}</small></span>${spk(it.t)}${favBtn(it.id)}</div>`;
 const wordRow = w => `<div class="grw mine" data-gwopen="${esc(w.id)}"><span class="gth gmy">✎</span><span class="gct"><b>${sth(w.t)}</b><small>${esc(Zh()?w.zh||w.d||"":w.d||w.zh||"")}</small></span>${spk(w.t)}${favBtn(w.id)}</div>`;
 const nameOf = x => esc(tx(x.name, x.nz));
@@ -1386,9 +1399,9 @@ const CHGR = {athl:[["Разминка","准备活动",["lr"]],["Бег и хо�
   games:[["С мячом, командные","集体球类",["vb","fb","bb"]],["С ракеткой","持拍项目",["nt","bd"]],["Подвижные игры","活动性游戏",["pi"]]]};
 const chGrp = c => { for(const k in CHGR){ const i = CHGR[k].findIndex(g => g[2].includes(c)); if(i >= 0) return i; } return 99; };
 if(DORD.by){ DORD.by.name = (key, id) => { const o = key==="root" ? D.topics.find(x => x.id===id) : key.slice(0,2)==="t:" ? CHAP[id] : CAT[id]; return o ? tx(o.name, o.nz).replace(/`/g,"") : id; }; DORD.by.group = chGrp; }
-const SORTS = tp => [["std",tx("По порядку","按学习顺序")],["rev",tx("В обратном порядке","倒序")],["az",tx("По алфавиту","按拼音")]].concat(CHGR[tp.id] ? [["grp",tx("По группам","按类别")]] : [], DORD.own("t:"+tp.id) ? [["own",tx("Мой порядок","我的顺序")]] : []);
+const SORTS = tp => [["std",tx("По порядку","按学习顺序")],["az",tx("По алфавиту","按拼音")]].concat(CHGR[tp.id] ? [["grp",tx("По группам","按类别")]] : [], DORD.own("t:"+tp.id) ? [["own",tx("Мой порядок","我的顺序")]] : []);
 const sortBar = tp => { if(!DORD.setMode || tp.chapters.length < 3) return ""; const m = DORD.mode("t:"+tp.id);
-  return `<div class="tw:mt-4 tw:mb-2"><p class="muted small tw:mb-2">${tx("Порядок тем","主题顺序")}</p><div class="tw:flex tw:flex-wrap tw:gap-2">${SORTS(tp).map(([v,n]) => `<button class="btn small ${v===m ? "" : "ghost"}" data-gsort="${v}" aria-pressed="${v===m}">${n}</button>`).join("")}</div></div>`; };
+  return `<div class="tw:mt-4 tw:mb-2"><p class="muted small tw:mb-2">${tx("Порядок тем","主题顺序")}</p><div class="tw:flex tw:flex-wrap tw:gap-2">${SORTS(tp).map(([v,n]) => `<button class="btn small ${v===m ? "" : "ghost"}" data-gsort="${v}" aria-pressed="${v===m}">${n}</button>`).join("")}</div>${DORD.rev ? `<button class="btn small ${DORD.rev("t:"+tp.id) ? "" : "ghost"} tw:mt-2" data-gsortr aria-pressed="${DORD.rev("t:"+tp.id)}">${tx("В обратном порядке","倒序")}</button>` : ""}</div>`; };
 const ordTopics = () => DORD.sort("root", D.topics.map(x => x.id)).map(id => D.topics.find(x => x.id===id)).filter(Boolean);
 const ordChaps = tp => DORD.sort("t:"+tp.id, tp.chapters.filter(c => CHAP[c]));
 const ordCats = ch => DORD.sort("c:"+ch.id, ch.cats.filter(k => CAT[k] && !WUHID.has(k)));
@@ -1421,7 +1434,7 @@ function termsView(){
     const chs = ordChaps(tp).filter(c => !DORD.hid("c:"+c)), ob = ordBtn("topic", tp.chapters.filter(c => CHAP[c] && DORD.hid("c:"+c)).length);
     const byG = DORD.mode && DORD.mode("t:"+tp.id)==="grp" && CHGR[tp.id]; let g0 = null;
     const head = c => { if(!byG) return ""; const k = DORD.pinned("c:"+c) ? -1 : chGrp(c); if(k===g0) return ""; g0 = k; return `<div class="ggh">${k<0 ? tx("Закреплено","已置顶") : byG[k] ? tx(byG[k][0],byG[k][1]) : tx("Другое","其他")}</div>`; };
-    return crumb() + chs.map(c => head(c) + `<button class="gchr" data-gch="${c}"><b>${DORD.pinned("c:"+c) ? PINI : ""}${nameOf(CHAP[c])}</b><small>${t.nTerms(countC(CHAP[c]))}</small>${icon("chev","sm muted")}</button>`).join("") + sortBar(tp) + ob;
+    return crumb() + chs.map(c => head(c) + `<button class="gchr" data-gch="${c}"><b>${DORD.pinned("c:"+c) ? PINI : ""}${nameOf(CHAP[c])}</b><small>${t.nTerms(countC(CHAP[c]))}</small>${icon("chev","sm muted")}</button>`).join("") + sortBar(tp) + ob + (preTh(tp), offBox(tp.id));
   }
   const ch = CHAP[G.ch]; if(!ch){ G.ch = null; return termsView(); }
   loadFigs(ch.id);
@@ -1464,7 +1477,7 @@ function mineView(){
 }
 const recent = () => { const v = LS.get("gymRecent", []); return Array.isArray(v) ? v : []; };
 function openItem(id){
-  const it = ITEM[id]; if(!it) return; loadFigs(chOf(it));
+  const it = ITEM[id]; if(!it) return; loadFigs(chOf(it)); if(it.an) loadAnim();
   LS.set("gymRecent", [id, ...recent().filter(x => x!==id)].slice(0, 50));
   pushSheet(itemSheet(id)); centerTerms();
 }
@@ -1498,11 +1511,12 @@ function frameCss(fid, i){   // стиль, показывающий i-й кад
   return geo + `-webkit-mask:url(${f[0]}) ${pos};mask:url(${f[0]}) ${pos};background:${f[4] ? `url(${f[4]}) ${pos},` : ""}var(--ink)`;
 }
 function withFrames(fid, n, cb){
-  if(FRC[fid]) return cb(); const f = FIG[fid]; if(!f) return cb();
+  if(FRC[fid]) return cb(); const f = FIG[fid]; if(!f || f[7]) return cb();
   const img = new Image(); img.onload = () => { const fr = frames(img, n); FRC[fid] = {fr, W: img.naturalWidth, H: img.naturalHeight, mw: Math.max(...fr.map(x => x[1] - x[0]))}; cb(); }; img.src = f[0];
 }
 function initCar(keep){   // keep — догрузились русские рисунки: остаёмся на том же листе
   const el = document.querySelector("#sheet .gcar"); if(!el) return; const it = ITEM[el.dataset.gcar]; if(!it) return;
+  const F0 = FIG[it.figs[0]]; if(F0 && F0[7]){ el.querySelector(".gcv").setAttribute("style", `aspect-ratio:${F0[1]}/${F0[2]};width:min(100%,calc(var(--gch) * ${(F0[1]/F0[2]).toFixed(3)}));` + (F0[3] ? `background:url(${F0[0]}) center/contain no-repeat` : `-webkit-mask:url(${F0[0]}) center/contain no-repeat;mask:url(${F0[0]}) center/contain no-repeat;background:var(--ink)`)); return; }   // полный рисунок ещё едет
   const z = carZ(it), ch = chOf(it), was = keep && CARL[it.id] && CARL[it.id][+(el.dataset.i||0)]; if(z) loadRu(ch);
   // официальные картинки (c-…) из нескольких жестов: кадры — по широким прозрачным промежуткам (0 — определить самим)
   const need = it.figs.map((f, k) => [f, k === 0 && it.nf > 1 ? it.nf : /^c-/.test(f) ? 0 : 1]);
@@ -1887,7 +1901,7 @@ async function sendReportT(id){
 // по фазам: кадры рисунка-описания по одному, крупно, по кругу. Границы кадров — по пустым промежуткам между ними
 const PH = {i:0, fr:null, img:null, timer:null, play:true};
 function openPhases(id){
-  const it = ITEM[id], f = FIG[it.figs[0]]; if(!f) return;
+  const it = ITEM[id], f = FIG[it.figs[0]]; if(!f || f[7]) return;
   clearInterval(PH.timer); Object.assign(PH, {i:0, fr:null, play:true});
   pushSheet(() => openSheet(`<div class="gym gsheet gphase"><h2>${sth(it.t)}</h2><canvas id="gphc"></canvas><div class="gphnav"><button data-gphs="-1">‹</button><span id="gphn"></span><button data-gphs="1">›</button><button data-gphp id="gphp">⏸</button></div></div>`));
   PH.ball = null; PH.color = !!f[3]; if(f[4]){ const bi = new Image(); bi.onload = () => { PH.ball = bi; drawPhase(); }; bi.src = f[4]; }
@@ -1930,7 +1944,43 @@ async function saveOffline(chId, btn){
   if(bad){ toast(t.offErr); if(btn){ btn.textContent = t.offSave; btn.disabled = false; } return; }
   const o = LS.get("gymOff", {}) || {}; o[chId + (Zh()?":zh2":"")] = Date.now(); LS.set("gymOff", o); toast(t.offOk); render();
 }
-const isOff = chId => !!((LS.get("gymOff", {}) || {})[chId + (Zh()?":zh2":"")]);
+/* раздел целиком без интернета: файлы кладём прямо в память приложения (та же, из которой читает sw.js) */
+const OFFC = window.SLOVAR_LA ? "slovar-la-data" : "raspisanie-data", offK = id => "T:" + id + (Zh() ? ":zh" : ""), offGet = () => LS.get("gymOff", {}) || {};
+let OFFP = null;   // {id, done, total} — идёт загрузка
+function offFiles(tp){
+  const chs = tp.chapters.filter(c => CHAP[c]), set = new Set(chs), its = D.items.filter(it => set.has(chOf(it))), fig = new Set(["gym/data.json"]), aud = new Set();
+  chs.forEach(c => { const u = figUrl(c); if(!u) return; [u, D.figFiles[c]].forEach(x => { fig.add(x); }); fig.add(thUrl(u)); });
+  if(D.animFile && its.some(i => i.an)) fig.add(D.animFile);
+  if(Zh() && AUD) its.forEach(it => [it.t, ...(it.say||[])].forEach(x => (clipParts(x)||[]).forEach(k => aud.add(AUD_BASE + AUD[k]))));
+  return {fig:[...fig], aud:[...aud]};
+}
+async function offInfo(tp){   // вес и отпечаток рисунков: поменялись — предложим обновить
+  let kb = 4000, h = ""; for(const c of tp.chapters){ const u = figUrl(c); if(!CHAP[c] || !u) continue; const t = await thGet(thUrl(u)), m = t && t["@"]; if(!m) return null; kb += m.kb * (u===D.figFiles[c] ? 1 : 2); h += m.h.slice(0, 4); }
+  const f = offFiles(tp); if(D.animFile && f.fig.includes(D.animFile)) kb += 2700; return {mb:Math.round((kb + f.aud.length*17)/1024), sig:h + "." + f.aud.length}; }
+const offBox = id => window.caches && !ALLT.find(t => t.id===id && t.my) ? `<div class="tw:mt-6" id="goffb" data-id="${esc(id)}">${offIn(id)}</div>` : "";
+function offIn(id){
+  const o = offGet()[offK(id)], i = OFFI[offK(id)], btn = (a, s, on) => `<button class="gzmtog" data-gofft="${esc(id)}" ${on ? "" : "disabled"}><b>${icon("download")}</b><span>${a}<small>${s}</small></span></button>`, mb = i ? tx(`около ${i.mb} МБ`, `约 ${i.mb} MB`) : "";
+  if(OFFP && OFFP.id===id) return btn(tx("Скачиваем…","正在下载…") + ` ${Math.floor(OFFP.done/OFFP.total*100)}%`, tx("Не закрывайте приложение","请不要关闭应用"));
+  if(!o) return btn(tx("Скачать весь раздел","下载整个部分"), [tx("Будет работать без интернета","没有网络也能用"), mb].filter(Boolean).join(" · "), 1);
+  return (i && i.sig!==o ? btn(tx("Обновить скачанный раздел","更新已下载的部分"), [tx("В нём появилось новое","内容有更新"), mb].filter(Boolean).join(" · "), 1) : `<p class="goffok">${tx("Раздел скачан и работает без интернета","本部分已下载，没有网络也能用")}</p>`)
+    + `<p class="tw:m-0 tw:text-center"><button class="tw:min-h-11 tw:border-0 tw:bg-transparent tw:px-3 tw:text-sm tw:text-[var(--muted)]" data-gofft="${esc(id)}" data-del>${tx("Удалить с телефона","从手机中删除")}</button></p>`; }
+const OFFI = {};
+async function offDraw(id){ const tp = D.topics.find(t => t.id===id), k = offK(id); if(tp && !OFFI[k]) OFFI[k] = await offInfo(tp); const e = $("goffb"); if(e && e.dataset.id===id) e.innerHTML = offIn(id); }
+const offAbs = u => { const x = new URL(u, location.href); return x.origin + x.pathname; };
+async function saveTopic(id){
+  const tp = D.topics.find(t => t.id===id); if(!tp || OFFP) return; const k = offK(id), upd = !!offGet()[k], f = offFiles(tp), list = [...f.fig, ...f.aud]; OFFP = {id, done:0, total:list.length}; offDraw(id);
+  let bad = 0, full = false, i = 0; try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); }catch(e){}
+  try{ const c = await caches.open(OFFC);
+    const one = async () => { while(i < list.length && !full){ const n = i++, u = offAbs(list[n]); try{ if(!(await c.match(u)) || (upd && n < f.fig.length)){ const r = await fetch(u, {cache:"no-cache"}); if(r.status===200) await c.put(u, r); else bad++; } }catch(e){ bad++; if(e && e.name==="QuotaExceededError") full = true; } OFFP.done++; if(!(OFFP.done % 5) || n < f.fig.length) offDraw(id); } };
+    await Promise.all([one(), one(), one(), one()]); }catch(e){ bad++; }
+  OFFP = null; delete OFFI[k]; const inf = !bad && await offInfo(tp); if(inf){ const o = offGet(); o[k] = inf.sig; LS.set("gymOff", o); }
+  toast(inf ? tx("Готово: раздел работает без интернета","完成：没有网络也能用") : full ? tx("На телефоне не хватает места","手机空间不足") : tx("Скачалось не всё. Нажмите ещё раз: продолжим с этого места","没有全部下载，再点一次可以继续")); offDraw(id);
+}
+async function dropTopic(id){
+  const tp = D.topics.find(t => t.id===id); if(!tp || OFFP) return; const o = offGet(), f = offFiles(tp); delete o[offK(id)]; LS.set("gymOff", o);
+  const keep = new Set(["gym/data.json", D.animFile]); D.topics.forEach(t => { if(o[offK(t.id)]){ const g = offFiles(t); [...g.fig, ...g.aud].forEach(x => keep.add(x)); } });
+  try{ const c = await caches.open(OFFC); await Promise.all([...f.fig, ...f.aud].filter(x => !keep.has(x)).map(x => c.delete(offAbs(x)))); }catch(e){} toast(tx("Удалено с телефона","已从手机中删除")); offDraw(id); }
+const isOff = chId => TOPOF[chId] && offGet()[offK(TOPOF[chId].id)] || !!((LS.get("gymOff", {}) || {})[chId + (Zh()?":zh2":"")]);
 function phOf(){ const t = TL(), tp = G.tab==="dict" && D.topics.find(x => x.id===G.topic), ch = tp && CHAP[G.ch];
   return ch ? t.searchIn(tx(ch.name, ch.nz)) : tp ? t.searchIn(tx(tp.name, tp.nz)) : t.search; }
 /* ---------- конструктор для танцев: экзерсис по счёту ----------
@@ -2466,7 +2516,7 @@ document.addEventListener("input", e => { if(e.target.id==="gsearch" && !imeWait
   if(e.target.id==="gw_t" && G.draft){ const old = draftText(G.draft); G.draft.text = e.target.value; const keep = draftFrom(old).marks; G.draft.marks = G.draft.text.split(/\s+/).filter(Boolean).map((w,i) => keep[i]!==undefined && w.length>keep[i] ? keep[i] : -1); $("gw_st").innerHTML = stressPicker(G.draft); } });
 document.addEventListener("compositionend", e => { if(e.target.id==="gsearch") updateSearch(e.target.value); });
 document.addEventListener("click", e => {
-  const b = e.target.closest("[data-gcbsub],[data-gsort],[data-gcba],[data-gcbadd],[data-gcbi],[data-gcbu],[data-gcbx],[data-gcbclr],[data-gcbcopy],[data-gachk],[data-gasel],[data-gaset],[data-gamore],[data-gamiss],[data-galen],[data-gaage],[data-gaplay],[data-gatpl],[data-gadef],[data-gaclr],[data-gaundo],[data-garun],[data-garunw],[data-gadel],[data-gapick],[data-gaadd],[data-gacopy],[data-gsay],[data-gzsay],[data-gzm],[data-gtimfk],[data-gla1],[data-gbm],[data-gdbar],[data-gdtempo],[data-gdmeter],[data-gdother],[data-gdplay],[data-gdpick],[data-gdipopen],[data-gdinfo],[data-gdm],[data-gdw],[data-gds],[data-gdil],[data-gdia],[data-gdipok],[data-gdadd],[data-gdundo],[data-gdclr],[data-gdcopy],[data-gdex],[data-gzoom],[data-gcs],[data-gzz],[data-gtab],[data-gcat],[data-gfav],[data-gopen],[data-gwopen],[data-gnav],[data-gtopic],[data-gch],[data-gmore],[data-grep],[data-gundo],[data-gclr],[data-gnew],[data-gedit],[data-gsave],[data-gdel],[data-gstress],[data-gcopy],[data-gclearq],[data-gnext],[data-gview],[data-gtocards],[data-gtoset],[data-greport],[data-grepsend],[data-gphase],[data-gphs],[data-gphp],[data-goff],[data-gfavlearn],[data-gslow],[data-grep3],[data-grecall],[data-gscope],[data-gtoggle],[data-gex],[data-gplay],[data-gpick],[data-gp],[data-gipnow],[data-gpadd],[data-gpip],[data-gprep],[data-gipopen],[data-gil],[data-gia],[data-gipok],[data-ginfo],[data-gord],[data-ghide],[data-gpin],[data-garep],[data-gagrm],[data-garnd],[data-garule],[data-gasort]");
+  const b = e.target.closest("[data-gcbsub],[data-gsort],[data-gsortr],[data-gofft],[data-gcba],[data-gcbadd],[data-gcbi],[data-gcbu],[data-gcbx],[data-gcbclr],[data-gcbcopy],[data-gachk],[data-gasel],[data-gaset],[data-gamore],[data-gamiss],[data-galen],[data-gaage],[data-gaplay],[data-gatpl],[data-gadef],[data-gaclr],[data-gaundo],[data-garun],[data-garunw],[data-gadel],[data-gapick],[data-gaadd],[data-gacopy],[data-gsay],[data-gzsay],[data-gzm],[data-gtimfk],[data-gla1],[data-gbm],[data-gdbar],[data-gdtempo],[data-gdmeter],[data-gdother],[data-gdplay],[data-gdpick],[data-gdipopen],[data-gdinfo],[data-gdm],[data-gdw],[data-gds],[data-gdil],[data-gdia],[data-gdipok],[data-gdadd],[data-gdundo],[data-gdclr],[data-gdcopy],[data-gdex],[data-gzoom],[data-gcs],[data-gzz],[data-gtab],[data-gcat],[data-gfav],[data-gopen],[data-gwopen],[data-gnav],[data-gtopic],[data-gch],[data-gmore],[data-grep],[data-gundo],[data-gclr],[data-gnew],[data-gedit],[data-gsave],[data-gdel],[data-gstress],[data-gcopy],[data-gclearq],[data-gnext],[data-gview],[data-gtocards],[data-gtoset],[data-greport],[data-grepsend],[data-gphase],[data-gphs],[data-gphp],[data-goff],[data-gfavlearn],[data-gslow],[data-grep3],[data-grecall],[data-gscope],[data-gtoggle],[data-gex],[data-gplay],[data-gpick],[data-gp],[data-gipnow],[data-gpadd],[data-gpip],[data-gprep],[data-gipopen],[data-gil],[data-gia],[data-gipok],[data-ginfo],[data-gord],[data-ghide],[data-gpin],[data-garep],[data-gagrm],[data-garnd],[data-garule],[data-gasort]");
   if(!b || !D) return;
   const d = b.dataset;
   if(cbClick(d, b)) return;
@@ -2519,6 +2569,8 @@ document.addEventListener("click", e => {
   if(d.gnav!==undefined) return d.gnav==="root" ? backTo(G.dp||0, null) : backTo(G.tdp!==undefined && G.tdp < (G.dp||0) ? G.dp - G.tdp : 0, G.topic);
   if(d.gord!==undefined) return openOrd(d.gord);
   if(d.gsort!==undefined){ DORD.setMode("t:"+G.topic, d.gsort); return; }
+  if(d.gsortr!==undefined){ const k = "t:"+G.topic; DORD.setMode(k, DORD.mode(k), !DORD.rev(k)); return; }
+  if(d.gofft!==undefined){ if(d.del!==undefined) dropTopic(d.gofft); else saveTopic(d.gofft); return; }
   if(d.gpin!==undefined){ const on = DORD.pin(d.gpin); toast(on ? tx("Закреплено сверху","已置顶") : tx("Откреплено","已取消置顶")); return; }
   if(d.ghide!==undefined){ const was = DORD.hid("i:"+d.ghide); DORD.toggle("i:"+d.ghide); if(!was) toast(TL().hidOk); return; }
   if(d.gtopic!==undefined) return navTo(d.gtopic, null);

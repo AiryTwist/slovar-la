@@ -254,8 +254,7 @@ function setup(){ const x = (r, z) => Z() ? z : r, th = LS.get("theme", "auto"),
     <h3>${x("Цвет кнопок","按钮颜色")}</h3><div class="accgrid tw:[&>*]:min-w-0">${[["base", GREEN, x("Изумрудный","翠绿")], ...Object.entries(ACCENTS).filter(([k]) => k!=="teal").map(([k, c]) => [k, c, ACCENT_NAMES[state.lang][k]])].map(([k, c, n]) => `<button data-act="set" data-k="accent" data-v='"${k}"' class="${k===ac ? "on" : ""}" aria-pressed="${k===ac}"><i style="background:${c}"></i><span>${n}</span></button>`).join("")}
       <label class="tw:relative tw:flex tw:flex-col tw:items-center tw:gap-1 tw:py-1 tw:text-[var(--muted)]"><i class="anyc" style="${own ? `background:${ac};box-shadow:0 0 0 3px var(--bg),0 0 0 5px var(--ink)` : ""}"></i><span class="tw:font-semibold">${x("Свой","自定义")}</span><input type="color" id="set_col" value="${accNow()}" aria-label="${x("Свой цвет","自定义颜色")}" class="tw:absolute tw:inset-0 tw:h-full tw:w-full tw:cursor-pointer tw:opacity-0"></label></div>
     <h3>${x("Цвет значка приложения","应用图标颜色")}</h3>${icons6()}${isApp() ? `<button class="btn wide ghost" data-act="reinst">${x("Значок не сменился? Переустановить","图标没变？重新安装")}</button>` : ""}
-    ${isApp() || !LS.get("insOff") ? "" : `<div class="list tw:mt-6"><button class="row" data-act="install"><img src="icons/${appic()}.svg" alt="" width="30" height="30"><span><b>${x("Установить приложение","安装应用")}</b><small>${x("Будет открываться как приложение","像应用一样打开")}</small></span>${icon("chev","sm muted")}</button></div>`}
-    ${SLG.door()}`); }
+    ${isApp() || !LS.get("insOff") ? "" : `<div class="list tw:mt-6"><button class="row" data-act="install"><img src="icons/${appic()}.svg" alt="" width="30" height="30"><span><b>${x("Установить приложение","安装应用")}</b><small>${x("Будет открываться как приложение","像应用一样打开")}</small></span>${icon("chev","sm muted")}</button></div>`}`); }
 document.addEventListener("change", e => { if(e.target.id==="set_col"){ LS.set("accent", e.target.value); theme(); refreshSheet(); render(); } });
 function render(){ if(!READY) return; head(); appHead(); $("main").innerHTML = SLG.wrap(GYM.screen()); }
 function go(){ render(); }
@@ -336,12 +335,15 @@ const DORD = (() => {
   const pins = () => LS.get("dictPin", []), pinned = k => pins().includes(k), kindOf = key => key==="root" ? "t:" : key.slice(0,2)==="t:" ? "c:" : "k:";
   const up = (kd, ids) => { const p = pins(); return p.length ? ids.filter(x => p.includes(kd+x)).concat(ids.filter(x => !p.includes(kd+x))) : ids; };
   function pin(k){ const p = pins(); LS.set("dictPin", p.includes(k) ? p.filter(x => x!==k) : [...p, k]); changed(); return !p.includes(k); }
-  // вид порядка для списка: dictSort {ключ родителя: "std" как в учебнике | "rev" обратный | "az" по алфавиту | "grp" по группам}; нет записи — свой порядок, если перетаскивали
-  const mode = key => LS.get("dictSort", {})[key] || (ord()[key] ? "own" : "std");
-  function setMode(key, m){ const s = Object.assign({}, LS.get("dictSort", {})); if(m==="own") delete s[key]; else s[key] = m; LS.set("dictSort", s); changed(); }
+  // вид порядка для списка: dictSort {ключ родителя: "std" как в учебнике | "az" по алфавиту | "grp" по группам}; нет записи — свой порядок, если перетаскивали
+  // «в обратном порядке» — отдельная кнопка к любому виду: минус в конце ("az-"), для порядка учебника — "rev", как раньше
+  const sraw = key => LS.get("dictSort", {})[key] || (ord()[key] ? "own" : "std"), rev = key => /^rev$|-$/.test(sraw(key));
+  const mode = key => { const r = sraw(key); return r==="rev" ? "std" : r.replace(/-$/, ""); };
+  function setMode(key, m, back = rev(key)){ const s = Object.assign({}, LS.get("dictSort", {})), v = back ? (m==="std" ? "rev" : m+"-") : m; if(v==="own") delete s[key]; else s[key] = v; LS.set("dictSort", s); changed(); }
   const by = {name:null, group:null};   // задаёт gym.js: название главы и номер её группы
   const sort = (key, ids) => { const m = mode(key), coll = (a,b) => by.name(key,a).localeCompare(by.name(key,b), state.lang==="zh"?"zh":"ru");
-    return up(kindOf(key), m==="std" ? ids.slice() : m==="rev" ? ids.slice().reverse() : m==="az" && by.name ? ids.slice().sort(coll) : m==="grp" && by.group ? ids.map((x,i) => [by.group(x),i,x]).sort((a,b) => a[0]-b[0]||a[1]-b[1]).map(x => x[2]) : sort0(key, ids)); };
+    const out = m==="std" ? ids.slice() : m==="az" && by.name ? ids.slice().sort(coll) : m==="grp" && by.group ? ids.map((x,i) => [by.group(x),i,x]).sort((a,b) => a[0]-b[0]||a[1]-b[1]).map(x => x[2]) : sort0(key, ids);
+    return up(kindOf(key), rev(key) ? out.reverse() : out); };
   function sort0(key, ids){   // ids — порядок учебника
     const o = (ord()[key] || []).filter(x => ids.includes(x)); if(!o.length) return ids.slice();
     const out = o.slice();
@@ -362,7 +364,7 @@ const DORD = (() => {
   function drop(key, order){ const o = ord(); if(JSON.stringify(o[key]||[])===JSON.stringify(order)) return; o[key] = order; LS.set("dictOrd", o); const s = Object.assign({}, LS.get("dictSort", {})); if(s[key]){ delete s[key]; LS.set("dictSort", s); } changed(); }
   function reset(){ if(!cur) return; const o = ord(); delete o[cur.key]; LS.set("dictOrd", o); { const s = Object.assign({}, LS.get("dictSort", {})); delete s[cur.key]; LS.set("dictSort", s); }
     const ks = new Set(cur.rows.map(r => cur.kind+":"+r.id)); LS.set("dictHid", [...hidSet()].filter(x => !ks.has(x))); LS.set("dictPin", pins().filter(x => !ks.has(x))); changed(); }
-  return {mode, setMode, by, own:key => !!ord()[key], sort, hid, toggle, pin, pinned, up, open, drop, reset, on:f => LIS.push(f), tt};
+  return {mode, setMode, rev, by, own:key => !!ord()[key], sort, hid, toggle, pin, pinned, up, open, drop, reset, on:f => LIS.push(f), tt};
 })();
 document.addEventListener("click", e => { if(e.target===$("modal")) return closeSheet(); const b = e.target.closest("[data-act]"); if(!b) return; const a = b.dataset.act, v = b.dataset.v;
   if(a==="close") sheetBack(); else if(a==="setup") pushSheet(setup); else if(a==="install") pushSheet(install); else if(a==="reinst"){ PACK = null; pushSheet(reinst); } else if(a==="cplink") copyText(location.origin + appUrl(), b); else if(a==="insgo"){ const e = DI; DI = null; if(e){ e.prompt(); e.userChoice.then(() => { if($("ins_b")) refreshSheet(); }).catch(() => {}); } } else if(a==="insoff"){ LS.set("insOff", true); render(); toast(Z() ? "可以在设置中安装" : "Установка теперь в настройках"); } else if(a==="set"){ LS.set(b.dataset.k, JSON.parse(v)); theme(); refreshSheet(); render(); } else if(a==="lang"){ state.lang = Z() ? "ru" : "zh"; LS.set("lang", state.lang); theme(); if(READY) render(); else gate(); }

@@ -43,8 +43,8 @@ const call = async (fn, a) => { try{ return await rpc(fn, a); }catch(e){ return 
 /* ---------- вход по коду ---------- */
 function openLogin(){
   const m = me() || {};
-  pushSheet(() => openSheet(`<h2>${window.SLOVAR_LA ? "Вход для преподавателя" : "Правка словаря"}</h2><p class="muted">${window.SLOVAR_LA ? "Введите кодовое слово. Появятся группы, отчёт и кнопка «Изменить» у каждой статьи." : "Введите код: появится кнопка «Изменить» у каждой статьи."}</p>
-    <div class="form"><label>Код<input id="sl_code" autocomplete="off" autocapitalize="off" spellcheck="false"></label><label>Как подписывать ваши правки<input id="sl_who" maxlength="40" value="${esc(m.who||"")}" placeholder="Имя"></label></div>
+  pushSheet(() => openSheet(`<h2>${window.SLOVAR_LA ? "Для преподавателя" : "Правка словаря"}</h2><p class="muted">${window.SLOVAR_LA ? "Введите кодовое слово. Появятся группы, отчёт и кнопка «Изменить» у каждой статьи." : "Введите код: появится кнопка «Изменить» у каждой статьи."}</p>
+    <div class="form"><label>${window.SLOVAR_LA ? "Кодовое слово" : "Код"}<input id="sl_code" autocomplete="off" autocapitalize="off" spellcheck="false"></label><label>Как подписывать ваши правки<input id="sl_who" maxlength="40" value="${esc(m.who||(window.ACC && ACC.me()||{}).login||"")}" placeholder="Имя"></label></div>
     <div class="btnrow"><button class="btn" data-sl="login">Войти</button></div><p id="sl_m" role="status" class="muted"></p>`));
 }
 async function login(b){

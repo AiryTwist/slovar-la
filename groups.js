@@ -37,8 +37,8 @@ const BOX = "tw:mb-3 tw:rounded-2xl tw:bg-[var(--card)] tw:p-4 tw:shadow-[var(--
 function top(){   // над разделами словаря — только ссылка на свой курс; нет группы или ссылки — ничего. Группа меняется в окне «человечка»
   if(!GJ && (Object.keys(myG()).length || LS.get("my", []).length)) loadG();
   const m = mine().filter(g => g.moodle).sort((a, b) => b.year-a.year), y = yr(), now = m.filter(g => g.year===y), old = m.filter(g => g.year<y);
-  const go = g => `<a class="row tw:no-underline tw:text-[var(--ink)]" href="${esc(g.moodle)}" target="_blank" rel="noopener">${icon("globe")}<span><b>${tx("Курс в Moodle","Moodle 课程")}</b><small>${esc(g.name)}${g.year<y ? " · " + yl(g.year) : ""}</small></span>${icon("chev","sm muted")}</a>`;
-  let h = now.length ? `<div class="list tw:mb-3">${now.map(g => go(g) + wRow(g)).join("")}</div>` : "";
+  const go = g => `<a class="row tw:no-underline tw:text-[var(--ink)]" href="${esc(g.moodle)}" target="_blank" rel="noopener">${icon("globe")}<span><b>${tx("Курс в Moodle","Moodle 课程")}</b><small>${esc(g.name)}${g.year<y ? " · " + yl(g.year) : hasW(g) ? " · " + tx("кодовое слово в аккаунте","选课密码在账号里") : ""}</small></span>${icon("chev","sm muted")}</a>`;
+  let h = now.length ? `<div class="list tw:mb-3">${now.map(go).join("")}</div>` : "";
   if(old.length) h += fold(`${tx("Прошлые курсы Moodle","往期 Moodle 课程")} · ${old.length}`, `<div class="list tw:mb-3">${old.map(go).join("")}</div>`);
   if(canTrack() && LS.get("trk")===null) h += `<button class="btn wide ghost tw:mb-3" data-sg="trk">${tx("Показывать занятия преподавателю","让老师看到我的学习")}</button>`;
   return h;
@@ -59,8 +59,8 @@ function setMode(m, g){ TM = m; if(g) F.g = g; if(m==="r") unlock(); else if(m==
 const bottom = () => (code() ? SLED.row() : "") + insRow();
 /* группа и Moodle — в окне аккаунта (человечек слева вверху), есть он или нет */
 function setup(){ if(code()) return `<div class="list"><button class="row" data-sl="out">${icon("user")}<span><b>Выйти из режима преподавателя</b><small>${esc((LS.get("slMe")||{}).who||"")}</small></span></button></div>`; const nm = curName(), row = (k, ic, a, b) => `<button class="row" data-sg="${k}">${icon(ic)}<span><b>${a}</b><small>${b}</small></span>${icon("chev","sm muted")}</button>`;
-  return `<div class="list">${row("pick", "groups", tx("Моя группа","我的班级"), nm ? esc(nm) : tx("Не выбрана","未选择"))}${trkOn() ? row("trk", "stats", tx("Занятия для преподавателя","学习情况"), who() ? tx("Преподаватель видит","老师可以看到") : tx("Не показываются","未显示")) : ""}</div>`; }
-const door = () => code() || Z() ? "" : `<p class="tw:mt-8 tw:mb-0 tw:text-center"><button data-sl="enter" class="tw:min-h-11 tw:border-0 tw:bg-transparent tw:px-3 tw:text-sm tw:text-[var(--muted)]">Вход для преподавателя</button></p>`;
+  return `<div class="list">${row("pick", "groups", tx("Моя группа","我的班级"), nm ? esc(nm) : tx("Не выбрана","未选择"))}${trkOn() ? row("trk", "stats", tx("Занятия для преподавателя","学习情况"), who() ? tx("Преподаватель видит","老师可以看到") : tx("Не показываются","未显示")) : ""}${(W => W.map(g => wRow(g, W.length>1)).join(""))(mine().filter(hasW))}</div>`; }
+const door = () => code() || Z() ? "" : `<button data-sl="enter" class="tw:mt-6 tw:min-h-12 tw:w-full tw:rounded-2xl tw:border-0 tw:bg-[color-mix(in_srgb,var(--ink)_9%,transparent)] tw:px-4 tw:text-center tw:text-base tw:font-semibold tw:text-[var(--muted)]">Для преподавателя</button>`;   // внизу окна аккаунта
 
 /* выбор группы студентом: сначала группы учителя, по курсу и форме; остальные группы вуза — поиском */
 let PQ = {q:"", c:"", f:""};
@@ -167,7 +167,8 @@ async function words(){ let ch = false; for(const g of R.rows){ const v = SLED.a
     try{ if(v){ const [iv, c] = v.c.split(".").map(un); KW[g.id] = {on:!!v.on, w:td.decode(await crypto.subtle.decrypt({name:"AES-GCM", iv}, await kkey(v.on), c))}; } else delete KW[g.id]; RAW[g.id] = t; ch = true; }catch(e){} } if(ch) redraw(); }
 async function putW(g, w, on){ const o = KW[g.id] || {w:"", on:false}; if(o.w===w && (!w || o.on===on)) return ""; let v = null; if(w){ const iv = crypto.getRandomValues(new Uint8Array(12)); v = {on, c:[iv, await crypto.subtle.encrypt({name:"AES-GCM", iv}, await kkey(on), te.encode(w))].map(b64).join(".")}; }
   const e = await SLED.auxPut(kid(g), v); if(e) return e; if(v){ KW[g.id] = {w, on}; RAW[g.id] = v.c + v.on; } else { delete KW[g.id]; RAW[g.id] = ""; } return ""; }
-const wRow = g => { const w = KW[g.id]; return g.year===yr() && w && w.on ? `<div class="row">${icon("key")}<span><b>${tx("Кодовое слово:","选课密码：")} <span class="tw:select-all">${esc(w.w)}</span></b><small>${tx("Moodle спросит его при первой записи на курс","首次加入课程时 Moodle 会要求输入")}</small></span><button class="btn small ghost" data-sg="cpw" data-id="${g.id}">${tx("Копировать","复制")}</button></div>` : ""; };
+const hasW = g => g.year===yr() && !!KW[g.id] && KW[g.id].on;
+const wRow = (g, many) => { const w = KW[g.id]; return hasW(g) ? `<div class="row">${icon("key")}<span><b>${tx("Кодовое слово:","选课密码：")} <span class="tw:select-all">${esc(w.w)}</span></b><small>${many ? esc(g.name) + ". " : ""}${tx("Moodle спросит его при первой записи на курс","首次加入课程时 Moodle 会要求输入")}</small></span><button class="btn small ghost" data-sg="cpw" data-id="${g.id}">${tx("Копировать","复制")}</button></div>` : ""; };
 /* группы того же курса Moodle: слово у них обычно одно */
 const sibs = g => { const F1 = Array.isArray(FOUND) ? FOUND : [], c = g.moodle; return c ? [...R.rows, ...F1.filter(x => !R.rows.some(q => same(q, x))).map(x => ({...x, tid:FT, moodle:mdA(x)}))].filter(x => x.id!==g.id && !x.hid && x.year===g.year && x.moodle===c) : []; };
 function openOne(id){ pushSheet(() => { const g = byId(id); if(!g) return openSheet(""); const w = KW[id] || {w:"", on:true}, sb = sibs(g), chk = (i, on, t, sm) => `<label class="tw:mt-2 tw:flex tw:min-h-11 tw:items-center tw:gap-3 tw:text-base"><input type="checkbox" id="${i}" class="tw:size-5 tw:shrink-0 tw:accent-[var(--accent)]" ${on ? "checked" : ""}><span>${t}${sm ? `<small class="muted tw:block">${sm}</small>` : ""}</span></label>`;
