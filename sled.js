@@ -54,7 +54,7 @@ function openLogin(){
 async function login(b){
   const code = $("sl_code").value.trim(), who = $("sl_who").value.trim(); if(!code) return say("sl_m", "Введите код"); if(!who) return say("sl_m", "Напишите имя");
   b.disabled = true; const r = await call("sl_check", {p_code:code}); b.disabled = false; if(!r.ok) return say("sl_m", r.err || "net");
-  LS.set("slMe", {code, who}); if(window.ACC && ACC.tkeep) ACC.tkeep(); closeSheet(() => { toast(window.SLOVAR_LA ? "Включён режим преподавателя" : "Готово: теперь можно менять статьи"); render(); }); feed();
+  LS.set("slMe", {code, who}); if(window.ACC && ACC.tkeep){ ACC.tkeep(); ACC.role(); } closeSheet(() => { toast(window.SLOVAR_LA ? "Включён режим преподавателя" : "Готово: теперь можно менять статьи"); render(); }); feed();
 }
 
 /* ---------- окно правки ---------- */
