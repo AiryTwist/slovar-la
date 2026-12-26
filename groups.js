@@ -1,5 +1,5 @@
 /* «Словарь ЛА»: группы и ссылки на Moodle, вход студента через Moodle, учёт времени и отчёт.
-   Пароль: уходит с телефона сразу в Moodle (login/token.php), у нас не хранится ни он, ни ключ Moodle — только имя и номер студенческого на самом телефоне.
+   Пароль: уходит с телефона сразу в Moodle (login/token.php), у нас не хранится ни он, ни ключ Moodle — только имя и логин на самом телефоне.
    Учёт: телефон шифрует сводку захода открытым ключом (ECDH P-256 + AES-GCM); закрытый ключ лежит в базе под спецкодом. База — scripts/slovar2.sql.
    Учёт идёт, только если учитель включил его для группы, а студент вошёл и согласился. */
 (function(){
@@ -20,11 +20,13 @@ const redraw = () => { const a = document.querySelector("#sg_top"); if(a) a.inne
 /* ---------- Moodle ---------- */
 async function mdLogin(login, pw){   // → ключ; пароль дальше этой функции не идёт
   let r; try{ r = await (await fetch(MD + "login/token.php", {method:"POST", credentials:"omit", referrerPolicy:"no-referrer", body:new URLSearchParams({username:login, password:pw, service:"moodle_mobile_app"})})).json(); }catch(e){ throw "net"; }
-  if(r.token) return r.token; throw r.errorcode==="invalidlogin" ? tx("Логин или пароль не подошли", "学号或密码不正确") : tx("Moodle не пустил: зайдите сначала на сам сайт Moodle и проверьте, нет ли там сообщений", "Moodle 拒绝登录：请先在 Moodle 网站登录，看看有没有提示");
+  if(r.token) return r.token; throw r.errorcode==="invalidlogin" ? tx("Логин или пароль не подошли", "账号或密码不正确") : tx("Moodle не пустил: зайдите сначала на сам сайт Moodle и проверьте, нет ли там сообщений", "Moodle 拒绝登录：请先在 Moodle 网站登录，看看有没有提示");
 }
 async function md(token, fn, a){ let r; try{ r = await (await fetch(MD + "webservice/rest/server.php", {method:"POST", credentials:"omit", referrerPolicy:"no-referrer", body:new URLSearchParams({wstoken:token, wsfunction:fn, moodlewsrestformat:"json", ...a})})).json(); }catch(e){ throw "net"; } if(r && r.errorcode) throw tx("Moodle не ответил как надо. Попробуйте позже", "Moodle 没有正确响应，请稍后再试"); return r; }
-/* «Расписание» живёт на том же адресе (airytwist.github.io), и телефон подставляет его пароль. one-time-code: менеджер паролей такое поле не заполняет и не сохраняет */
-const mdForm = (b, t) => `<div class="form"><label>${t ? "Логин от Moodle" : tx("Номер студенческого","学生证号")}<input id="sg_l" name="moodle-number" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="sg_lh"><small id="sg_lh" class="muted">${t ? "Тот же, что в личном кабинете Герцена." : tx("Цифры со студенческого билета. С ними вы заходите в личный кабинет и Moodle.","学生证上的数字，也就是你登录赫尔岑大学个人账户和 Moodle 时用的账号。")}</small></label><label>${tx("Пароль от личного кабинета Герцена","赫尔岑大学个人账户密码")}<input id="sg_p" name="moodle-code" type="password" autocomplete="one-time-code" aria-describedby="sg_ph"><small id="sg_ph" class="muted">${tx("Он же от Moodle. Пароль от приложения «Расписание» не подойдёт.","与 Moodle 密码相同，不是“课程表”应用的密码。")}</small></label></div>${b}<p id="sg_m" role="status" class="muted"></p>`;
+/* настоящая форма: браузер узнаёт вход, предлагает сохранить пароль и дальше вставляет сам. Адрес общий с «Расписанием», поэтому в списке браузера могут быть оба пароля */
+const mdForm = b => `<form class="form" data-mdform novalidate><p class="tw:m-0 tw:text-base">${tx("Логин и пароль те же, что и от Moodle.","账号和密码与 Moodle 相同。")}</p><label>${tx("Логин","账号")}<input id="sg_l" name="username" type="text" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false"></label><label>${tx("Пароль","密码")}<input id="sg_p" name="password" type="password" autocomplete="current-password"></label>${b}<p id="sg_m" role="status" class="muted"></p></form>`;
+document.addEventListener("submit", e => { if(e.target.matches("[data-mdform]")) e.preventDefault(); });   // вход идёт по нажатию кнопки, Enter нажимает её же
+function pwKeep(l, p){ try{ if(window.PasswordCredential) navigator.credentials.store(new PasswordCredential({id:l, name:l + " · Moodle", password:p})).catch(() => {}); }catch(e){} document.querySelectorAll("[data-mdform]").forEach(f => f.remove()); }   // сохранять или нет — спрашивает сам браузер; форму убираем, чтобы пароль не остался на странице
 
 /* ---------- студент ---------- */
 const courseId = u => (/[?&]id=(\d+)/.exec(u||"")||[])[1];
@@ -76,14 +78,14 @@ function openLogin(){ pushSheet(() => openSheet(`<h2>${tx("Вход через M
   <p>${tx("Пароль уходит сразу в Moodle. Словарь его не сохраняет.","密码直接发送到 Moodle，词典不会保存。")}</p>
   <div class="tw:my-3 tw:rounded-2xl tw:bg-[var(--card2)] tw:p-3 tw:text-base tw:leading-6">${tx("После входа преподаватель увидит ваше имя, когда вы открывали словарь, какие статьи смотрели и сколько минут, что слушали и что искали. Записи хранятся зашифрованными около года. Войти можно по желанию: без входа словарь работает так же, и учёта нет.","登录后，老师可以看到你的姓名、打开词典的时间、看了哪些词条、看了多少分钟、听了什么、搜索了什么。记录加密保存约一年。登录是自愿的：不登录也能使用词典，而且不会记录。")}</div>
   <label class="tw:flex tw:min-h-11 tw:items-center tw:gap-2 tw:text-base"><input type="checkbox" id="sg_ok"><span>${tx("Я согласен на учёт","我同意记录")}</span></label>
-  ${mdForm(`<div class="btnrow"><button class="btn" data-sg="dologin">${tx("Войти","登录")}</button><button class="btn ghost" data-act="close">${tx("Без входа","不登录")}</button></div>`)}`)); }
+  ${mdForm(`<div class="btnrow"><button class="btn" type="submit" data-sg="dologin">${tx("Войти","登录")}</button><button class="btn ghost" type="button" data-act="close">${tx("Без входа","不登录")}</button></div>`)}`)); }
 async function doLogin(b){
   if(!$("sg_ok").checked) return say(tx("Отметьте согласие или закройте окно: словарь работает и без входа","请勾选同意；不登录也可以使用词典")); const l = $("sg_l").value.trim(), p = $("sg_p").value; if(!l || !p) return say(tx("Введите логин и пароль","请输入账号和密码"));
   b.disabled = true; say(tx("Проверяем…","正在验证…"));
-  try{ const t = await mdLogin(l, p); $("sg_p").value = ""; const i = await md(t, "core_webservice_get_site_info", {}), cs = await md(t, "core_enrol_get_users_courses", {userid:i.userid}).catch(() => []);
+  try{ const t = await mdLogin(l, p); const i = await md(t, "core_webservice_get_site_info", {}), cs = await md(t, "core_enrol_get_users_courses", {userid:i.userid}).catch(() => []);
     U = {id:i.userid, name:i.fullname, login:i.username, at:Date.now()}; LS.set("user", U);
     const ids = new Set(cs.map(c => String(c.id))), my = new Set(LS.get("my", [])); R.rows.forEach(g => { if(!g.hid && g.moodle && ids.has(courseId(g.moodle))) my.add(g.id); }); LS.set("my", [...my]);   // группы — по курсам, на которые студент записан
-    closeSheet(() => { toast(tx("Вы вошли","登录成功")); render(); });
+    pwKeep(l, p); closeSheet(() => { toast(tx("Вы вошли","登录成功")); render(); });
   }catch(e){ say(e); } b.disabled = false; }
 function openMe(){ pushSheet(() => openSheet(`<h2>${esc(U.name)}</h2><p class="muted">${esc(U.login)}</p><p>${tx("После выхода учёт на этом телефоне прекратится.","退出后，本手机不再记录。")}</p><div class="btnrow"><button class="btn ghost" data-sg="logout">${tx("Выйти","退出")}</button></div>`)); }
 
@@ -174,13 +176,13 @@ function openOne(id){ pushSheet(() => { const g = byId(id); if(!g) return openSh
 const mdUrl = v => { v = v.trim(); if(!v) return ""; const m = /^(?:https?:\/\/)?moodle\.herzen\.spb\.ru\/course\/view\.php\?(?:[^#]*&)?id=(\d{1,8})/.exec(v); return m ? MD + "course/view.php?id=" + m[1] : null; };
 async function saveG(b){ const g = byId(b.dataset.id), u = mdUrl($("sg_u").value); if(u===null) return say("Нужен адрес курса, например " + MD + "course/view.php?id=12345"); b.disabled = true; const r = await putG(g, {moodle:u, track:$("sg_t").checked}); b.disabled = false; if(r.err) return say(r.err); await pull(); sheetBack(); toast("Сохранено"); }
 const W = s => s.toLowerCase().replace(/ё/g, "е").split(/[^a-zа-я0-9]+/).filter(x => x.length>3 && !/^(модуль|основы|теория|методика)$/.test(x));
-async function find(id){ const g = byId(id); if(!TMP){ pushSheet(() => openSheet(`<h2>Вход в Moodle</h2><p>Нужен один раз, чтобы найти ваши курсы. Пароль уходит сразу в Moodle, словарь его не сохраняет.</p>${mdForm(`<div class="btnrow"><button class="btn" data-sg="tlogin" data-id="${id}">Войти и найти</button></div>`, 1)}`)); return; }
+async function find(id){ const g = byId(id); if(!TMP){ pushSheet(() => openSheet(`<h2>Вход в Moodle</h2><p>Нужен один раз, чтобы найти ваши курсы. Пароль уходит сразу в Moodle, словарь его не сохраняет.</p>${mdForm(`<div class="btnrow"><button class="btn" data-sg="tlogin" data-id="${id}">Войти и найти</button></div>`)}`)); return; }
   SUG[id] = "wait"; refreshSheet(); const sur = tname().split(" ")[0], w = W(g.subj), gm = /([А-ЯЁа-яё]+)_?\S*?-(\d)/.exec(g.name);
   try{ const [own, all] = await Promise.all([md(TMP.t, "core_enrol_get_users_courses", {userid:TMP.id}), md(TMP.t, "core_course_search_courses", {criterianame:"search", criteriavalue:w.slice(0, 3).join(" ") || g.subj, perpage:100})]), m = {};
     (all.courses||[]).forEach(c => { m[c.id] = {id:c.id, name:c.fullname, who:[...new Set((c.contacts||[]).map(x => x.fullname))].join(", "), own:0}; }); own.forEach(c => { m[c.id] = Object.assign(m[c.id] || {id:c.id, name:c.fullname, who:""}, {own:1}); });
     SUG[id] = Object.values(m).map(c => { const cw = W(c.name).map(x => x.slice(0, 5)), hit = w.filter(x => cw.includes(x.slice(0, 5))).length / (w.length||1); return {...c, s:hit < .5 ? 0 : hit + (sur && (c.name + c.who).includes(sur) ? 1 : 0) + c.own*.5 + (gm && new RegExp(gm[1] + "\\D{0,4}" + gm[2], "i").test(c.name) ? .6 : 0) + c.id/1e6}; }).filter(c => c.s).sort((a, b) => b.s-a.s).slice(0, 8);   // при равных — более новый курс
   }catch(e){ SUG[id] = null; TMP = null; refreshSheet(); return say(e); } refreshSheet(); }
-async function tLogin(b){ const l = $("sg_l").value.trim(), p = $("sg_p").value; if(!l || !p) return say("Введите логин и пароль"); b.disabled = true; say("Проверяем…"); try{ const t = await mdLogin(l, p), i = await md(t, "core_webservice_get_site_info", {}); TMP = {t, id:i.userid}; sheetBack(); setTimeout(() => find(b.dataset.id), 150); }catch(e){ b.disabled = false; say(e); } }
+async function tLogin(b){ const l = $("sg_l").value.trim(), p = $("sg_p").value; if(!l || !p) return say("Введите логин и пароль"); b.disabled = true; say("Проверяем…"); try{ const t = await mdLogin(l, p), i = await md(t, "core_webservice_get_site_info", {}); TMP = {t, id:i.userid}; pwKeep(l, p); sheetBack(); setTimeout(() => find(b.dataset.id), 150); }catch(e){ b.disabled = false; say(e); } }
 
 /* ---------- отчёт ---------- */
 const ALPHA = "abcdefghjkmnpqrstuvwxyz23456789", normS = s => s.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -216,7 +218,7 @@ function repSheet(){ const gs = () => R.rows.filter(g => g.track || Object.value
         : `<p class="muted">Не открывал никто: ${no}</p><div class="list">${T.slice(0, 60).map(([id, x]) => `<button class="row" data-gopen="${esc(id)}"><span><b>${esc(nm(id))}</b><small>студентов: ${x[3].size} · ${min(x[0])}</small></span></button>`).join("")}</div>`}`}
       <p class="muted small tw:mt-6">Время идёт, только пока словарь на экране и им пользуются. Это не доказывает, что студент читал.</p><button class="btn small ghost" data-sg="lock">Закрыть отчёт на этом телефоне</button></div>`); }); }
 function openStu(uid){ pushSheet(() => { const L = pick().filter(o => String(o.uid)===uid).sort((a, b) => b.s-a.s); if(!L.length) return openSheet(""); const T = Object.entries(sum(L)).sort((a, b) => b[1][0]-a[1][0]), q = [...new Set([].concat(...L.map(o => o.q||[])))];
-  openSheet(`<h2>${esc(L[0].name)}</h2><p class="muted">Студенческий ${esc(L[0].login)}</p><h3>Когда открывали словарь</h3><div class="list">${L.slice(0, 40).map(o => `<div class="row"><span><b>${dt(o.s)}</b><small>${min(o.t)} · статей: ${Object.keys(o.a).length}</small></span></div>`).join("")}</div>
+  openSheet(`<h2>${esc(L[0].name)}</h2><p class="muted">Логин ${esc(L[0].login)}</p><h3>Когда открывали словарь</h3><div class="list">${L.slice(0, 40).map(o => `<div class="row"><span><b>${dt(o.s)}</b><small>${min(o.t)} · статей: ${Object.keys(o.a).length}</small></span></div>`).join("")}</div>
     <h3>Какие статьи</h3><div class="list">${T.slice(0, 80).map(([id, x]) => `<button class="row" data-gopen="${esc(id)}"><span><b>${esc(nm(id))}</b><small>${min(x[0])} · открытий: ${x[1]}${x[2] ? ` · прослушиваний: ${x[2]}` : ""}</small></span></button>`).join("")}</div>${q.length ? `<h3>Что искали</h3><p>${q.slice(0, 60).map(esc).join(", ")}</p>` : ""}`); }); }
 document.addEventListener("change", e => { if(e.target.id==="sg_g"){ F.g = e.target.value; e.target.id = ""; refreshSheet(); } });
 
