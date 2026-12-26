@@ -257,7 +257,7 @@ function setup(){ const x = (r, z) => Z() ? z : r, th = LS.get("theme", "auto"),
     ${isApp() || !LS.get("insOff") ? "" : `<div class="list tw:mt-6"><button class="row" data-act="install"><img src="icons/${appic()}.svg" alt="" width="30" height="30"><span><b>${x("Установить приложение","安装应用")}</b><small>${x("Будет открываться как приложение","像应用一样打开")}</small></span>${icon("chev","sm muted")}</button></div>`}
     ${SLG.door()}`); }
 document.addEventListener("change", e => { if(e.target.id==="set_col"){ LS.set("accent", e.target.value); theme(); refreshSheet(); render(); } });
-function render(){ if(!READY) return; head(); appHead(); $("main").innerHTML = GYM.screen(); }
+function render(){ if(!READY) return; head(); appHead(); $("main").innerHTML = SLG.wrap(GYM.screen()); }
 function go(){ render(); }
 
 /* ---------- окна и «назад»: как в «Расписании» ---------- */

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Робот сайта «Словарь ЛА»: раз в сутки собирает groups.json — группы учителя из расписания и список всех групп вуза с расшифровкой.
 Данные открытые: old-guide.herzen.spb.ru и old-atlas.herzen.spb.ru. Имён в файле нет, только номер преподавателя.
-Ссылки на Moodle по лёгкой атлетике стоят на страницах групп (у преподавателя их нет): институт целиком — по понедельникам, группы учителя без ссылки — каждый день.
+Ссылки на Moodle по лёгкой атлетике стоят на страницах групп (у преподавателя их нет): институты, где учитель ведёт (их определяет inst), — по понедельникам, группы учителя без ссылки — каждый день.
 
   python3 groups.py <groups.json> [сколько страниц групп открыть за раз, по умолчанию 250]
 
@@ -13,7 +13,6 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 TEACH = ["3226"]
-FIRST = "физической культуры"   # расшифровку этого института собираем в первую очередь
 G, A = "https://old-guide.herzen.spb.ru/static/", "https://old-atlas.herzen.spb.ru/"
 sp = lambda s: re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", s)).replace("\xa0", " ")).strip()
 norm = lambda s: re.sub(r"[\W_]+", "", re.sub(r"/\d\d$", "", s.strip()).lower())   # «1об ФК_ас/26» и «1об ФК_ас» — одна группа
@@ -62,6 +61,12 @@ def direction(gid):
     if re.fullmatch(r"(бакалавр|магистр|специалист).*|", b, re.I) or b.lower() == a.lower():
         b = ""
     return a + (": " + (b if re.match(r"[А-ЯЁA-Z]{2}", b) else b[0].lower() + b[1:]) if b else "")
+
+
+def inst(t, groups, year):
+    """Институты, где учитель ведёт в этом году: его группы и определяют, что собирать"""
+    own = {norm(r[1]) for v in t.values() for r in v if r[0] == year}
+    return {g[2] for g in groups if norm(g[1]) in own}
 
 
 def moodle(gid, year):
@@ -117,7 +122,8 @@ def main():
         print(f"групп на сайте {len(L)} — оставляю прежний список")
         L = [[r[0], r[1], old["fac"][r[2]], *r[3:6]] for r in old.get("all", [])]
         year = old.get("year", year)
-    todo = sorted((g for g in L if g[0] not in known), key=lambda g: FIRST not in g[2])[:limit]
+    first = inst(old.get("t", {}), L, year)
+    todo = sorted((g for g in L if g[0] not in known), key=lambda g: g[2] not in first)[:limit]
     with ThreadPoolExecutor(4) as ex:
         for g, d in zip(todo, ex.map(lambda g: direction(g[0]), todo)):
             if d is not None:
@@ -142,7 +148,8 @@ def main():
     M = {(r[0], r[1]): r[2] for r in old.get("md", [])}   # прошлые годы остаются
     own = {norm(r[1]) for v in T.values() for r in v if r[0] == year and re.search(r"л[её]гк\S* атлет", r[2], re.I)}
     full = today.weekday() == 0 or not any(k[0] == year for k in M)
-    todo2 = [g for g in L if (norm(g[1]) in own and (year, g[1]) not in M) or (full and (FIRST in g[2] or norm(g[1]) in own))]
+    mine = inst(T, L, year)
+    todo2 = [g for g in L if (norm(g[1]) in own and (year, g[1]) not in M) or (full and g[2] in mine)]
     with ThreadPoolExecutor(4) as ex:
         for g, c in zip(todo2, ex.map(lambda g: moodle(g[0], year), todo2)):
             if c:

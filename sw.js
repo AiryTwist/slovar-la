@@ -1,6 +1,6 @@
 // Без интернета: оболочка, открытые главы и прослушанная озвучка
-const V = "slovar-la-040703a28d", D = "slovar-la-data";
-const SHELL = ["./", "style.css?v=040703a28d", "tw.css?v=040703a28d", "host.js?v=040703a28d", "sled.js?v=040703a28d", "groups.js?v=040703a28d", "acc.js?v=040703a28d", "gym.js?v=040703a28d", "icons/green.svg", "fonts/inter-cyr.woff2", "fonts/inter-lat.woff2"];
+const V = "slovar-la-c84b132e91", D = "slovar-la-data";
+const SHELL = ["./", "style.css?v=c84b132e91", "tw.css?v=c84b132e91", "host.js?v=c84b132e91", "sled.js?v=c84b132e91", "groups.js?v=c84b132e91", "acc.js?v=c84b132e91", "gym.js?v=c84b132e91", "icons/green.svg", "fonts/inter-cyr.woff2", "fonts/inter-lat.woff2"];
 self.addEventListener("install", e => e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 // адрес общий с «Расписанием»: удаляем только свои старые версии
 self.addEventListener("activate", e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith("slovar-la-") && k!==V && k!==D).map(k => caches.delete(k)))).then(() => self.clients.claim())));
