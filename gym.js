@@ -845,11 +845,12 @@ function load(){
     wuFolders();
     if(window.MYCH){ applyMy(); MYCH.on(myChanged); MYCH.checkIncoming(); }
     render();
-    if(window.SLED) SLED.attach({items:() => D.items, item:id => ITEM[id], T:() => D.athlTm, reindex:it => { idxText(it); STEMS = null; }, redraw:() => { if(state.screen!=="dict") return; const r = $("gres"); if(G.q.trim() && r) r.innerHTML = results(); else render(); if(document.querySelector("#sheet .gitem") && SH.length) refreshSheet(); }});
+    if(window.SLED) SLED.attach({items:() => D.items, item:id => ITEM[id], T:() => D.athlTm, reindex:it => { idxText(it); STEMS = null; if(BYCAT[it.c] && BYCAT[it.c].includes(it)===!!it.off) BYCAT[it.c] = D.items.filter(x => x.c===it.c && !x.off); },
+      add:it => { if(!CAT[it.c]) return false; D.items.push(it); indexItem(it); STEMS = null; return true; }, del:id => { const it = ITEM[id]; if(!it) return; delete ITEM[id]; D.items = D.items.filter(x => x!==it); if(BYCAT[it.c]) BYCAT[it.c] = BYCAT[it.c].filter(x => x!==it); STEMS = null; }, redraw:() => { if(state.screen!=="dict") return; const r = $("gres"); if(G.q.trim() && r) r.innerHTML = results(); else render(); if(document.querySelector("#sheet .gitem") && SH.length) refreshSheet(); }});
   }).catch(() => { loading = false; failed = true; render(); });
 }
 function indexItem(it){
-  ITEM[it.id] = it; (BYCAT[it.c] || (BYCAT[it.c] = [])).push(it);
+  ITEM[it.id] = it; if(!it.off) (BYCAT[it.c] || (BYCAT[it.c] = [])).push(it);
   if((TOPOF[(CAT[it.c]||{}).ch]||{}).zh) it._zo = 1;
   it.fig = [...new Set(it.fig)];   // в главах встречается один рисунок дважды («рис. 161, 161»)
   try{ it.figs = it.fig.length ? it.fig : it.gen ? [genFig("g:"+it.id, it.gen)] : []; }catch(e){ it.figs = []; console.warn("рисунок", it.id, e); }   // одна неудачная поза не должна ломать весь словарь
@@ -1107,6 +1108,7 @@ function card(it, extra){
       <div class="gterm"><b>${sth(it.t)}</b>${spk(it.t)}${favBtn(it.id)}</div>
       ${Zh()?`<div class="gzhl">${esc(it.zh)}</div>`:""}
       <div class="gd">${Zh()?linkedZ(it):linkedD(it)}</div>
+      ${it.add || it.url ? `<div class="tw:my-3 tw:rounded-xl tw:bg-[var(--accent-soft)] tw:p-3"><div class="tw:text-sm tw:font-semibold">${tx("От преподавателя","老师补充")}</div>${it.add ? `<div class="tw:whitespace-pre-line tw:text-base tw:leading-6">${sth(Zh() ? it.addz || it.add : it.add)}</div>` : ""}${/^https?:\/\//.test(it.url||"") ? `<a class="tw:inline-flex tw:min-h-11 tw:items-center tw:font-semibold tw:text-[var(--accent)]" href="${esc(it.url)}" target="_blank" rel="noopener">${tx("Открыть ссылку","打开链接")}</a>` : ""}</div>` : ""}
       ${Zh()?alsoZh(it):""}
       ${sayBlock(it)}
       ${zmFull(it) ? "" : zmHead(it)}
@@ -1115,7 +1117,7 @@ function card(it, extra){
       ${wuRec(it.id) && !/И\. ?п\./.test(it.d) ? `<div class="tw:my-3"><div class="tw:text-sm tw:font-semibold">${tx("Запись в конспект","教案写法")}</div>${recHTML(it.id)}</div>` : ""}${tmCard(it)}${wuTagRow(it)}${wuPlace(it)}
       <div class="gsrc">${srcLine(it)}</div>
       ${extra||""}
-      <div class="gtools">${window.SLED ? SLED.btn(it) : ""}${window.SLOVAR_LA ? "" : `<button data-gtocards="${esc(it.id)}">${t.toCards}</button>`}${it.my ? `<button data-myedit="${esc(it.mch+":"+it.mid)}">${MYCH.T().editBtn}</button>` : `<button data-greport="${esc(it.id)}">${t.report}</button><button data-gpin="i:${esc(it.id)}">${DORD.pinned("i:"+it.id) ? tx("Открепить","取消置顶") : tx("Закрепить","置顶")}</button><button data-ghide="${esc(it.id)}">${DORD.hid("i:"+it.id) ? t.showI : t.hideI}</button>`}</div>
+      <div class="gtools">${window.SLG && SLG.btns ? SLG.btns(it) : ""}${window.SLED ? SLED.btn(it) : ""}${window.SLOVAR_LA ? "" : `<button data-gtocards="${esc(it.id)}">${t.toCards}</button>`}${it.my ? `<button data-myedit="${esc(it.mch+":"+it.mid)}">${MYCH.T().editBtn}</button>` : `<button data-greport="${esc(it.id)}">${t.report}</button><button data-gpin="i:${esc(it.id)}">${DORD.pinned("i:"+it.id) ? tx("Открепить","取消置顶") : tx("Закрепить","置顶")}</button><button data-ghide="${esc(it.id)}">${DORD.hid("i:"+it.id) ? t.showI : t.hideI}</button>`}</div>
     </div></div>`;
 }
 /* ---------- разминка: анимация упражнений и порядок этапов (вёрстка — Tailwind, классы tw:…, собирается tools/tw) ---------- */
@@ -1140,7 +1142,7 @@ function ganHTML(it){
       <button class="${GAB} tw:min-w-28 tw:gap-1.5" data-ganb="play"></button>
       <button class="${GAB}" data-ganb="slow">${tx("Медленно","慢放")}</button>
       <button class="${GAB}" data-ganb="all">${tx("Все фазы","全部姿势")}</button></div>
-    <div data-ganall class="tw:hidden"></div></div></div></div>`;
+    <div data-ganall class="tw:hidden"></div></div></div>`;
 }
 /* ошибка: слева как неправильно, справа как правильно — одновременно и в одном масштабе */
 function ganPair(it){
@@ -1299,7 +1301,7 @@ function fuzzy(it, qn){   // {cost, tier}: 4 — точно название, 3 
   if(inD) cost += 1.5;   // найдено только в объяснении — ниже, чем название с опечаткой
   return {cost, tier: inD ? 0 : it._tt.startsWith(qn) ? 3 : inT ? 2 : 1};
 }
-const visItems = () => zsOn() ? D.items : Zh() ? D.items.filter(it => !it._zm) : D.items.filter(it => !it._zo && !it._zm);
+const visItems = () => D.items.filter(it => !it.off && (zsOn() || !it._zm && (Zh() || !it._zo)));
 function matches(q){
   const words = q.trim().split(/\s+/).filter(Boolean);
   const hit = (n, raw) => words.every(w => CJK_RE.test(w) ? raw.includes(w) : n.includes(" "+norm(w)));
@@ -1361,7 +1363,7 @@ const icThumb = it => `<span class="gth gthi"><svg viewBox="0 0 24 24" aria-hidd
 const thumb = it => { const f = it.figs && it.figs[0]; if(!f) return icThumb(it);   // выжимки-схемы (nt) тоже показываем картинкой — Даша хочет видеть её всегда
   const F = TH[f] || FIG[f]; if(F && F[3] && it.nf > 1) return `<span class="gth"><img class="gimg1" src="${F[0]}" alt=""></span>`;   // лента цветных кадров — в списке только первый
   return `<span class="gth${F && F[1]/F[2] > 1.5 ? " gw" : ""}">${figOf(F)}</span>`; };
-const rowHTML = it => zmFull(it) && zcOn(it) ? `<div class="grw gzmr" data-gopen="${esc(it.id)}">${thumb(it)}<span class="gct"><b lang="zh">${esc(it.zh)}</b><small class="gzmpy">${esc(zmPy(it))}</small><small>${sth(it.t)}</small></span>${zspk(it.zh)}${favBtn(it.id)}</div>` : `<div class="grw" data-gopen="${esc(it.id)}">${thumb(it)}<span class="gct"><b>${sth(it.t)}</b><small>${esc(short(it))}</small></span>${spk(it.t)}${favBtn(it.id)}</div>`;
+const rowHTML = it => zmFull(it) && zcOn(it) ? `<div class="grw gzmr" data-gopen="${esc(it.id)}">${thumb(it)}<span class="gct"><b lang="zh">${esc(it.zh)}</b><small class="gzmpy">${esc(zmPy(it))}</small><small>${sth(it.t)}</small></span>${zspk(it.zh)}${favBtn(it.id)}</div>` : `<div class="grw" data-gopen="${esc(it.id)}">${thumb(it)}<span class="gct"><b>${sth(it.t)}</b><small>${esc(short(it))}</small></span>${spk(it.t)}${window.SLG && SLG.plus && SLG.plus(it.id) || favBtn(it.id)}</div>`;
 const wordRow = w => `<div class="grw mine" data-gwopen="${esc(w.id)}"><span class="gth gmy">✎</span><span class="gct"><b>${sth(w.t)}</b><small>${esc(Zh()?w.zh||w.d||"":w.d||w.zh||"")}</small></span>${spk(w.t)}${favBtn(w.id)}</div>`;
 const nameOf = x => esc(tx(x.name, x.nz));
 function results(){
@@ -1465,6 +1467,7 @@ function termsView(){
   h += `</div>`;
   if(ext.length) h += `<details class="gext"><summary>${icon("chev","sm")}<span>${t.extraSum(ext.length)}</span></summary><div class="${gc}">${ext.map(rowHTML).join("")}</div></details>`;
   if(hidI.length) h += `<details class="gext ghid"><summary>${icon("chev","sm")}<span>${t.hidH(hidI.length)}</span></summary><p class="muted small">${t.hidTip}</p><div class="${gc}">${hidI.map(rowHTML).join("")}</div></details>`;
+  if(!ch.my && window.SLED && SLED.foot) h += SLED.foot(c.id);
   return h + (ch.my ? "" : isOff(ch.id) ? `<p class="goffok">${t.offDone}</p>` : `<button class="btn wide ghost goff" data-goff="${esc(ch.id)}">${t.offSave}</button>`);
 }
 function mineView(){
@@ -2766,6 +2769,7 @@ const css2 = `
 .gym .gtools button{border-radius:14px;padding:6px 11px;font-size:13.5px;background:var(--card2)} .gym .gtools button:first-child{color:var(--accent);font-weight:600}
 .gym .gtools button:last-child{color:var(--muted);margin-left:auto}
 .gym .gset{width:100%;text-align:left}
+#sheet:has(.gshow){max-width:none;width:100%;height:var(--vvh,100vh);max-height:none;margin:0;border-radius:0;display:flex;flex-direction:column} #sheet:has(.gshow) .grab{display:none} .gshow{flex:1;min-height:0;display:flex;flex-direction:column} .gshow .gshp{flex:1;min-height:0;display:flex;align-items:center;justify-content:center} .gshow .gshp>.gfigw{width:100%} .gshow .gcar{--gch:54vh;--gchf:54vh;--gk:4} .gshow canvas[data-gan],.gshow canvas[data-ganx]{height:50vh!important} .gshow .gfigbtn .gfig{height:54vh;width:auto;max-width:100%;margin:0 auto} .gshow [data-gancap]{font-size:clamp(17px,2.4vw,28px)!important;line-height:1.3!important} .gshow .gsht{display:block;font-size:clamp(24px,4.6vw,56px);line-height:1.15} .gshow .gshz{font-size:clamp(20px,3.4vw,40px);line-height:1.3;color:var(--muted)}
 .gym .goff{margin-top:14px} .gym .goffok{color:var(--muted);font-size:13px;text-align:center;margin:14px 0 4px}
 .gym .gfavlearn{margin:6px 0 4px}
 .gphase canvas{width:100%;display:block;color:var(--text);margin:8px 0}
@@ -2893,7 +2897,20 @@ function randomEx(kind){
   } catch(e){ return null; }
   finally { G.legs = keep.legs; G.arms = keep.arms; G.ex = keep.ex; }
 }
-window.GYM = {item:id => ITEM[id], items:() => D ? D.items : [], screen, load, restore, nav:navState, foot:footSvg, randomEx,
+/* ---------- показ на паре: одна статья на весь экран, листается стрелками (кнопка у преподавателя в «Словаре ЛА») ---------- */
+let SHW = null;
+const showIds = id => { const it = ITEM[id], L = (BYCAT[it.c]||[]).filter(x => !DORD.hid("i:"+x.id) && (!x.x || x===it)).map(x => x.id); return L.includes(id) ? L : [id]; };
+function openShow(id, ids){ if(!ITEM[id]) return; ids = (ids || showIds(id)).filter(x => ITEM[x]); SHW = {ids, i:Math.max(0, ids.indexOf(id)), nm:true}; try{ const p = document.documentElement.requestFullscreen && document.documentElement.requestFullscreen(); if(p) p.catch(() => {}); }catch(e){} pushSheet(showSheet); }
+function showSheet(){ const it = ITEM[SHW.ids[SHW.i]]; if(!it) return closeSheet(); loadFigs(chOf(it)); if(it.an) loadAnim(); const n = SHW.ids.length, B = "tw:inline-flex tw:min-h-12 tw:min-w-12 tw:items-center tw:justify-center tw:rounded-xl tw:border-0 tw:bg-[var(--card2)] tw:px-4 tw:text-base tw:font-semibold tw:text-[var(--ink)]";
+  openSheet(`<div class="gym gsheet gshow" data-gid="${esc(it.id)}"><div class="gshp">${ganOk(it) ? ganHTML(it) : !it.figs.length ? "" : carOk(it) ? `<div class="gfigw">${carHTML(it)}</div>` : `<div class="gfigw">${figBtn(it.figs, it.t)}</div>`}</div>
+    <div class="tw:text-center tw:pt-2">${SHW.nm ? `<b class="gsht">${sth(it.t)}</b><div class="gshz" lang="zh">${esc(it.zh||"")}</div>${it.figs.length ? "" : `<div class="tw:mx-auto tw:max-w-3xl tw:text-2xl tw:leading-9">${sth(Zh() ? it.dz || it.d : it.d)}</div>`}` : ""}
+    <div class="tw:mt-3 tw:flex tw:flex-wrap tw:items-center tw:justify-center tw:gap-2">${n>1 ? `<button class="${B}" data-gshn="-1" aria-label="${tx("Предыдущий термин","上一个")}">${gaic("prev")}</button>` : ""}<button class="${B}" data-gshn="0" aria-pressed="${!SHW.nm}">${SHW.nm ? tx("Скрыть название","隐藏名称") : tx("Показать название","显示名称")}</button>${n>1 ? `<button class="${B}" data-gshn="1" aria-label="${tx("Следующий термин","下一个")}">${gaic("next")}</button><span class="muted tw:min-w-16 tw:text-sm">${SHW.i+1} / ${n}</span>` : ""}</div></div></div>`); initCar(); }
+showSheet.gid = null;
+function showGo(k){ if(!SHW) return; if(k) SHW.i = (SHW.i + k + SHW.ids.length) % SHW.ids.length; else SHW.nm = !SHW.nm; showSheet(); }
+document.addEventListener("click", e => { const b = e.target.closest && e.target.closest("[data-gshow],[data-gshn]"); if(!b) return; if(b.dataset.gshow) openShow(b.dataset.gshow, b.dataset.list && b.dataset.list.split(",")); else showGo(+b.dataset.gshn); });
+document.addEventListener("keydown", e => { if(!document.querySelector("#modal.open .gshow")) return; const k = {ArrowRight:1, PageDown:1, ArrowLeft:-1, PageUp:-1}[e.key]; if(k){ e.preventDefault(); showGo(k); } });
+addEventListener("popstate", () => setTimeout(() => { if(document.fullscreenElement && SHW && !document.querySelector("#modal.open .gshow")) document.exitFullscreen().catch(() => {}); }, 60));
+window.GYM = {row:id => ITEM[id] ? (loadFigs(chOf(ITEM[id])), rowHTML(ITEM[id])) : "", pic:id => { const it = ITEM[id]; if(!it || !it.figs.length) return ""; loadFigs(chOf(it)); return FIG[it.figs[0]] ? fig(it.figs[0]) : ""; }, chOf, item:id => ITEM[id], items:() => D ? D.items : [], screen, load, restore, nav:navState, foot:footSvg, randomEx,
   count:q => { if(!D || !String(q||"").trim()) return null; try{ const a = matches(String(q).trim()); return a.items.length + a.mine.length; }catch(e){ return null; } },   // словарь ещё индексируется — число не показываем   // для общего поиска «Везде» (если словарь ещё не загружен — null)
   tab:k => { G.tab = k; G.q = ""; },
   search:q => { G.tab = "dict"; G.topic = null; G.ch = null; G.q = String(q||""); G.scope = "all"; G.more = 0; if(state.screen==="dict") render(); else go("dict"); },
